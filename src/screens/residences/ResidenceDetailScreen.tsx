@@ -1,0 +1,700 @@
+import React, { useState } from 'react';
+import { ScrollView, View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { Text, Card, Avatar, Button, Surface, Portal, Modal, TextInput, IconButton, FAB, Checkbox } from 'react-native-paper';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Colors } from '../../constants/Colors';
+import { useData } from '../../context/DataContext';
+import { Building } from '../../types';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as ImagePicker from 'expo-image-picker';
+import { Image } from 'react-native';
+import i18n from '../../i18n';
+import { ExportService } from '../../services/ExportService';
+import { DeleteConfirmationDialog } from '../../components/DeleteConfirmationDialog';
+import { CenteredNotification } from '../../components/CenteredNotification';
+import { useResponsive } from '../../hooks/useResponsive';
+import { CountUpText } from '../../components/CountUpText';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system';
+import * as XLSX from 'xlsx';
+import { Platform } from 'react-native';
+
+export const ResidenceDetailScreen = ({ route, navigation }: any) => {
+    const residenceId = route.params.residenceId;
+    const { residences, buildings, updateResidence, deleteResidence, addBuilding, bulkAddBuildings } = useData();
+    const { isMobile } = useResponsive();
+
+    const residence = residences.find(r => r.id === residenceId);
+    const residenceBuildings = buildings.filter(b => b.residenceId === residenceId);
+
+    const [isEditModalVisible, setEditModalVisible] = useState(false);
+    const [isAddBuildingVisible, setAddBuildingVisible] = useState(false);
+    const [deleteDialogVisible, setDeleteDialogVisible] = useState(false);
+    const [notification, setNotification] = useState<{ visible: boolean; message: string; type: 'success' | 'error' }>({
+        visible: false,
+        message: '',
+        type: 'success'
+    });
+    const [isExportModalVisible, setExportModalVisible] = useState(false);
+    const [isBulkMode, setIsBulkMode] = useState(false);
+
+    // Form states
+    const [editName, setEditName] = useState(residence?.name || '');
+    const [editAddress, setEditAddress] = useState(residence?.address || '');
+    const [editBuildingCount, setEditBuildingCount] = useState(residence?.totalBuildings.toString() || '0');
+    const [editDesc, setEditDesc] = useState(residence?.description || '');
+
+    // Building Form states
+    const [newBldName, setNewBldName] = useState('');
+    const [newBldFloors, setNewBldFloors] = useState('');
+    const [newBldUnits, setNewBldUnits] = useState('');
+    const [newBldManager, setNewBldManager] = useState('');
+    const [newBldPhone, setNewBldPhone] = useState('');
+    const [newBldImage, setNewBldImage] = useState<string | null>(null);
+    const [syndicAmount, setSyndicAmount] = useState('');
+
+    if (!residence) return null;
+
+    const pickImage = async () => {
+        const result = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ImagePicker.MediaTypeOptions.Images,
+            allowsEditing: true,
+            aspect: [4, 3],
+            quality: 1,
+        });
+
+        if (!result.canceled) {
+            setNewBldImage(result.assets[0].uri);
+        }
+    };
+
+    const handleUpdate = () => {
+        if (!editName || !editAddress) return;
+        updateResidence({
+            ...residence,
+            name: editName,
+            address: editAddress,
+            totalBuildings: 0, // Ignored by enrichment
+            description: editDesc
+        });
+        setEditModalVisible(false);
+        showNotification(i18n.t('residenceDetail.residenceUpdated'));
+    };
+
+    const handleDeleteConfirm = () => {
+        setDeleteDialogVisible(true);
+    };
+
+    const handleDelete = () => {
+        deleteResidence(residence.id);
+        setDeleteDialogVisible(false);
+        navigation.goBack();
+    };
+
+    const handleAddBuilding = () => {
+        if (!newBldName.trim()) {
+            showNotification(i18n.t('errors.fieldRequired', { field: i18n.t('buildings.buildingNameLabel') }), 'error');
+            return;
+        }
+        const floorsInt = parseInt(newBldFloors);
+        if (isNaN(floorsInt) || floorsInt <= 0) {
+            showNotification(i18n.t('errors.fieldRequired', { field: i18n.t('buildings.floors') }), 'error');
+            return;
+        }
+        const unitsInt = parseInt(newBldUnits);
+        if (isNaN(unitsInt) || unitsInt <= 0) {
+            showNotification(i18n.t('errors.fieldRequired', { field: i18n.t('buildings.totalApartments') }), 'error');
+            return;
+        }
+
+        // Uniqueness check: building names within this residence
+        const isDuplicate = residenceBuildings.some(b => b.name.toLowerCase() === newBldName.trim().toLowerCase());
+        if (isDuplicate) {
+            setNotification({ visible: true, message: i18n.t('errors.alreadyExists', { name: newBldName.trim() }), type: 'error' });
+            return;
+        }
+
+        addBuilding({
+            id: `bld-${Date.now()}`,
+            residenceId: residence.id,
+            name: newBldName,
+            address: residence.address,
+            floors: parseInt(newBldFloors) || 5,
+            totalApartments: parseInt(newBldUnits) || 0,
+            managerName: newBldManager,
+            managerPhone: newBldPhone,
+            image: newBldImage,
+            assignedServices: [],
+            syndicAmount: parseFloat(syndicAmount) || residence.defaultSyndicAmount || 0
+        });
+        resetBldForm();
+        setAddBuildingVisible(false);
+        showNotification(i18n.t('residenceDetail.buildingAdded'));
+    };
+
+    const handleBulkImportBuildings = async () => {
+        try {
+            const result = await DocumentPicker.getDocumentAsync({
+                type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/csv'],
+                copyToCacheDirectory: true
+            });
+
+            if (result.canceled) return;
+
+            const uri = result.assets[0].uri;
+            let workbook;
+
+            if (Platform.OS === 'web') {
+                const response = await fetch(uri);
+                const arrayBuffer = await response.arrayBuffer();
+                workbook = XLSX.read(arrayBuffer, { type: 'array' });
+            } else {
+                const b64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+                workbook = XLSX.read(b64, { type: 'base64' });
+            }
+
+            const sheetName = workbook.SheetNames[0];
+            const sheet = workbook.Sheets[sheetName];
+            const data: any[] = XLSX.utils.sheet_to_json(sheet);
+
+            if (data.length === 0) {
+                setNotification({ visible: true, message: i18n.t('errors.fileEmpty'), type: 'error' });
+                return;
+            }
+
+            const existingCount = residenceBuildings.length;
+            const limit = residence.totalBuildings;
+            const remaining = limit - existingCount;
+
+            if (data.length > remaining) {
+                setNotification({
+                    visible: true,
+                    message: i18n.t('errors.tooManyBuildings', {
+                        limit,
+                        current: existingCount,
+                        importing: data.length
+                    }),
+                    type: 'error'
+                });
+                return;
+            }
+
+            const existingNames = new Set(residenceBuildings.map(b => b.name.toLowerCase()));
+            const buildingsToImport: Building[] = [];
+            const duplicates: string[] = [];
+
+            data.forEach((row: any, index: number) => {
+                const bldName = (row.nom || row.Nom || row.Name || row.name || `Immeuble ${index + 1}`).trim();
+
+                if (existingNames.has(bldName.toLowerCase())) {
+                    duplicates.push(bldName);
+                    return;
+                }
+                existingNames.add(bldName.toLowerCase()); // Add to set to prevent duplicates within the same import batch
+
+                buildingsToImport.push({
+                    id: `bld-bulk-${Date.now()}-${index}`,
+                    residenceId: residence.id,
+                    residenceName: residence.name, // For header mapping logic if needed
+                    name: bldName,
+                    address: residence.address,
+                    floors: parseInt(row.etages || row.Etages || row.Floors || row.floors || '5'),
+                    totalApartments: parseInt(row.appartements || row.Appartements || row.Apartments || row.apartments || '0'),
+                    managerName: row.manager || row.Manager || "",
+                    managerPhone: (row.contact || row.Contact || "").toString(),
+                    assignedServices: [],
+                    syndicAmount: residence.defaultSyndicAmount || 0
+                });
+            });
+
+            if (buildingsToImport.length > 0) {
+                bulkAddBuildings(buildingsToImport);
+                setAddBuildingVisible(false);
+                setIsBulkMode(false);
+                const msg = i18n.t('residences.importSuccess', { count: buildingsToImport.length });
+                const detail = duplicates.length > 0 ? ` (${duplicates.length} ${i18n.t('errors.ignoredDuplicates')})` : "";
+                setNotification({ visible: true, message: msg + detail, type: 'success' });
+            } else if (duplicates.length > 0) {
+                setNotification({
+                    visible: true,
+                    message: i18n.t('errors.alreadyExists', { name: duplicates.slice(0, 2).join(", ") + (duplicates.length > 2 ? "..." : "") }),
+                    type: 'error'
+                });
+            } else {
+                setNotification({ visible: true, message: i18n.t('errors.noValidBuildingsToImport'), type: 'error' });
+            }
+
+        } catch (e: any) {
+            console.error("Bulk Import Error:", e);
+            setNotification({ visible: true, message: `${i18n.t('errors.importError')}: ${e.message}`, type: 'error' });
+        }
+    };
+
+    const resetBldForm = () => {
+        setNewBldName('');
+        setNewBldFloors('');
+        setNewBldUnits('');
+        setNewBldManager('');
+        setNewBldPhone('');
+        setNewBldImage(null);
+        setSyndicAmount('');
+    };
+
+    const showNotification = (msg: string, type: 'success' | 'error' = 'success') => {
+        setNotification({ visible: true, message: msg, type });
+    };
+
+    const handleDownload = () => {
+        setExportModalVisible(true);
+    };
+
+    const confirmExport = async (format: 'PDF' | 'CSV') => {
+        setExportModalVisible(false);
+        try {
+            if (format === 'PDF') {
+                const columns = ['name', 'address', 'totalApartments'];
+                await ExportService.exportToPDF(`${residence.name} - Report`, residenceBuildings, columns);
+            } else {
+                // Enrich buildings with residenceName for export mapping
+                const exportData = residenceBuildings.map(b => ({ ...b, residenceName: residence.name }));
+                const columns = ['residenceName', 'name', 'address', 'floors', 'totalApartments'];
+                await ExportService.exportToExcel(`${residence.name.replace(/\s/g, '_')}_immeubles`, exportData, columns);
+            }
+        } catch (error) {
+            console.error("Export error:", error);
+            showNotification("Export failed", 'error');
+        }
+    };
+
+    return (
+        <View style={styles.container}>
+            <LinearGradient
+                colors={[Colors.primary, Colors.primary + "dd", Colors.primary + "99"]}
+                style={styles.headerBG}
+                locations={[0, 0.6, 1]}
+            />
+            <SafeAreaView style={{ flex: 1 }}>
+                <View style={styles.header}>
+                    <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
+                        <MaterialCommunityIcons name="arrow-left" size={24} color="white" />
+                    </TouchableOpacity>
+                    <Text variant="headlineSmall" style={styles.headerTitle} numberOfLines={1}>{residence.name}</Text>
+                    <View style={{ flexDirection: 'row' }}>
+                        <IconButton
+                            icon="pencil-outline"
+                            size={24}
+                            iconColor="white"
+                            onPress={() => setEditModalVisible(true)}
+                        />
+                        <IconButton
+                            icon="delete-outline"
+                            size={24}
+                            iconColor="white"
+                            onPress={handleDeleteConfirm}
+                        />
+                    </View>
+                </View>
+
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
+                    <View style={styles.content}>
+                        <View style={styles.webContainer}>
+                            {/* Summary Metrics (Widget Style) */}
+                            <Surface style={[styles.summaryCard, !isMobile && styles.webSummaryCard]} elevation={2}>
+                                <View style={[styles.summaryStats, !isMobile && { gap: 20 }]}>
+                                    {/* Occupancy */}
+                                    <View style={[styles.statWidget, styles.horizontalWidget]}>
+                                        <View style={[styles.statIconBox, isMobile && styles.mobileStatIconBox]}>
+                                            <MaterialCommunityIcons name="home-group" size={isMobile ? 22 : 30} color={Colors.primary} />
+                                        </View>
+                                        <View style={{ marginLeft: isMobile ? 10 : 15 }}>
+                                            <Text style={styles.statLabel}>{i18n.t('residenceDetail.occupancy')}</Text>
+                                            <CountUpText
+                                                value={residence.occupancyRate}
+                                                suffix="%"
+                                                style={[styles.statValue, { color: Colors.primary, fontSize: isMobile ? 16 : 24 }]}
+                                            />
+                                            {!isMobile && <Text style={styles.statSub}>Taux d'occupation</Text>}
+                                        </View>
+                                    </View>
+
+                                    {isMobile ? <View style={styles.dividerVertical} /> : <View style={styles.webDividerVertical} />}
+
+                                    {/* Buildings */}
+                                    <View style={[styles.statWidget, styles.horizontalWidget]}>
+                                        <View style={[styles.statIconBox, isMobile && styles.mobileStatIconBox]}>
+                                            <MaterialCommunityIcons name="office-building" size={isMobile ? 22 : 30} color={Colors.secondary} />
+                                        </View>
+                                        <View style={{ marginLeft: isMobile ? 10 : 15 }}>
+                                            <Text style={styles.statLabel}>{i18n.t('residenceDetail.buildings')}</Text>
+                                            <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+                                                <CountUpText
+                                                    value={residence.actualBuildingsCount || 0}
+                                                    style={[styles.statValue, { color: Colors.secondary, fontSize: isMobile ? 16 : 24 }]}
+                                                />
+                                                <Text style={{ color: Colors.textTertiary, fontSize: isMobile ? 12 : 16, marginLeft: 2 }}>
+                                                    / {residence.totalBuildings}
+                                                </Text>
+                                            </View>
+                                            {!isMobile && <Text style={styles.statSub}>Immeubles actifs</Text>}
+                                        </View>
+                                    </View>
+
+                                    {isMobile ? <View style={styles.dividerVertical} /> : <View style={styles.webDividerVertical} />}
+
+                                    {/* Revenue */}
+                                    <View style={[styles.statWidget, styles.horizontalWidget]}>
+                                        <View style={[styles.statIconBox, isMobile && styles.mobileStatIconBox]}>
+                                            <MaterialCommunityIcons name="trending-up" size={isMobile ? 22 : 30} color={Colors.success} />
+                                        </View>
+                                        <View style={{ marginLeft: isMobile ? 10 : 15 }}>
+                                            <Text style={styles.statLabel}>{i18n.t('financial.revenue')}</Text>
+                                            <CountUpText
+                                                value={(residence as any).financials.totalRevenue}
+                                                prefix="+"
+                                                suffix=" MAD"
+                                                style={[styles.statValue, { color: Colors.success, fontSize: isMobile ? 13 : 24 }]}
+                                            />
+                                            {!isMobile && <Text style={styles.statSub}>{i18n.t('financial.paid')}</Text>}
+                                        </View>
+                                    </View>
+                                </View>
+                            </Surface>
+
+                            {/* Quick Actions */}
+                            <View style={styles.section}>
+                                <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('residenceDetail.residenceAnalytics')}</Text>
+                                <View style={styles.actionGrid}>
+                                    <ActionCard icon="finance" label={i18n.t('residenceDetail.financials')} color="#4CAF50" onPress={() => navigation.navigate('Financial', { residenceId: residence.id })} />
+                                    <ActionCard icon="receipt" label={i18n.t('residenceDetail.incidents')} color="#FF9800" onPress={() => navigation.navigate('Expenses', { residenceId: residence.id })} />
+                                    <ActionCard icon="file-download" label={i18n.t('residenceDetail.export')} color="#9C27B0" onPress={handleDownload} />
+                                </View>
+                            </View>
+
+                            {/* Buildings List */}
+                            <View style={styles.section}>
+                                <View style={styles.sectionHeader}>
+                                    <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('residenceDetail.buildings')}</Text>
+                                    <TouchableOpacity onPress={() => navigation.navigate('Buildings', { residenceId: residence.id })}>
+                                        <Text style={styles.seeAll}>{i18n.t('residenceDetail.seeAll')}</Text>
+                                    </TouchableOpacity>
+                                </View>
+
+                                {residenceBuildings.map(building => (
+                                    <Card key={building.id} style={styles.buildingCard} onPress={() => navigation.navigate('BuildingDetail', { buildingId: building.id })}>
+                                        <Card.Content style={styles.buildingContent}>
+                                            <Avatar.Icon size={40} icon="office-building" style={{ backgroundColor: Colors.primary + '20' }} color={Colors.primary} />
+                                            <View style={{ flex: 1, marginLeft: 15 }}>
+                                                <Text variant="titleMedium" style={{ fontWeight: 'bold' }}>{building.name}</Text>
+                                                <Text variant="bodySmall" style={{ color: Colors.textSecondary }}>{residence.address}</Text>
+                                            </View>
+                                            <MaterialCommunityIcons name="chevron-right" size={24} color={Colors.textSecondary} />
+                                        </Card.Content>
+                                    </Card>
+                                ))}
+                            </View>
+                        </View>
+                    </View>
+                </ScrollView>
+                <FAB
+                    icon="plus"
+                    style={styles.fab}
+                    onPress={() => {
+                        setAddBuildingVisible(true);
+                        if (residence.defaultSyndicAmount) {
+                            setSyndicAmount(residence.defaultSyndicAmount.toString());
+                        }
+                    }}
+                    color="white"
+                    label={i18n.t('residenceDetail.addBuilding')}
+                />
+            </SafeAreaView>
+
+            {/* Modals */}
+            <Portal>
+                <Modal visible={isEditModalVisible} onDismiss={() => setEditModalVisible(false)} contentContainerStyle={styles.modal}>
+                    <Text variant="titleLarge" style={styles.modalMainTitle}>{i18n.t('residences.editResidence')}</Text>
+                    <TextInput label={i18n.t('residences.residenceName')} value={editName} onChangeText={setEditName} style={styles.input} mode="outlined" />
+                    <TextInput label={i18n.t('residences.address')} value={editAddress} onChangeText={setEditAddress} style={styles.input} mode="outlined" />
+                    <TextInput label={i18n.t('residences.descriptionOptional')} value={editDesc} onChangeText={setEditDesc} style={styles.input} mode="outlined" multiline numberOfLines={3} />
+                    <View style={styles.modalActions}>
+                        <Button mode="contained" onPress={handleUpdate} style={styles.flexBtn}>{i18n.t('residences.updateResidence')}</Button>
+                        <Button onPress={() => setEditModalVisible(false)} textColor="#666" style={styles.flexBtn}>{i18n.t('common.cancel')}</Button>
+                    </View>
+                </Modal>
+
+                <Modal visible={isAddBuildingVisible} onDismiss={() => {
+                    setAddBuildingVisible(false);
+                    setIsBulkMode(false);
+                    resetBldForm();
+                }} contentContainerStyle={styles.modal}>
+                    <View style={styles.modalTabs}>
+                        <TouchableOpacity onPress={() => setIsBulkMode(false)} style={[styles.modalTab, !isBulkMode && styles.activeTab]}>
+                            <Text style={[styles.tabText, !isBulkMode && styles.activeTabText]}>{i18n.t('residences.singleAdd')}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity onPress={() => setIsBulkMode(true)} style={[styles.modalTab, isBulkMode && styles.activeTab]}>
+                            <Text style={[styles.tabText, isBulkMode && styles.activeTabText]}>{i18n.t('residences.bulkImport')}</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    <Text variant="titleLarge" style={styles.modalMainTitle}>{isBulkMode ? i18n.t('residences.importExcelFile') : i18n.t('residenceDetail.addBuilding')}</Text>
+
+                    {!isBulkMode ? (
+                        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 400 }}>
+                            {newBldImage ? (
+                                <TouchableOpacity onPress={pickImage} style={{ marginBottom: 15, alignItems: 'center' }}>
+                                    <Image source={{ uri: newBldImage }} style={{ width: '100%', height: 150, borderRadius: 12 }} />
+                                    <Text style={{ marginTop: 5, color: Colors.primary }}>{i18n.t('residences.changePhoto')}</Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <Button icon="camera" mode="outlined" onPress={pickImage} style={{ marginBottom: 15 }}>
+                                    {i18n.t('residences.addOptionalPhoto')}
+                                </Button>
+                            )}
+
+                            <TextInput label={i18n.t('buildings.buildingNameLabel')} value={newBldName} onChangeText={setNewBldName} style={styles.input} mode="outlined" />
+
+                            <View style={{ flexDirection: 'row', gap: 10 }}>
+                                <TextInput label={i18n.t('buildings.floors')} value={newBldFloors} onChangeText={setNewBldFloors} style={[styles.input, { flex: 1 }]} mode="outlined" keyboardType="numeric" />
+                                <TextInput label={i18n.t('buildings.totalApartments')} value={newBldUnits} onChangeText={setNewBldUnits} style={[styles.input, { flex: 1 }]} mode="outlined" keyboardType="numeric" />
+                            </View>
+
+                            <TextInput label={i18n.t('buildings.managerName')} value={newBldManager} onChangeText={setNewBldManager} style={styles.input} mode="outlined" />
+                            <TextInput label={i18n.t('buildings.managerPhone')} value={newBldPhone} onChangeText={setNewBldPhone} style={styles.input} mode="outlined" keyboardType="phone-pad" />
+
+                            <TextInput
+                                label={i18n.t('buildings.syndicAmount')}
+                                value={syndicAmount}
+                                onChangeText={setSyndicAmount}
+                                style={styles.input}
+                                mode="outlined"
+                                keyboardType="numeric"
+                            />
+                        </ScrollView>
+                    ) : (
+                        <View style={{ alignItems: 'center', paddingVertical: 20 }}>
+                            <MaterialCommunityIcons name="file-excel" size={60} color={Colors.success} style={{ marginBottom: 15 }} />
+                            <Text style={{ textAlign: 'center', color: '#666', marginBottom: 20 }}>
+                                {i18n.t('residences.uploadExcelMessage')} {'\n'}
+                                <Text style={{ fontWeight: 'bold' }}>{i18n.t('buildings.excelColumns')}</Text>
+                            </Text>
+                            <Button mode="contained" icon="upload" onPress={handleBulkImportBuildings} style={[styles.modalBtn, { width: '100%' }]}>
+                                {i18n.t('residences.pickExcelFile')}
+                            </Button>
+                        </View>
+                    )}
+                    <View style={styles.modalActions}>
+                        {!isBulkMode && <Button mode="contained" onPress={handleAddBuilding} style={styles.flexBtn}>{i18n.t('residenceDetail.addBuilding')}</Button>}
+                        <Button onPress={() => {
+                            setAddBuildingVisible(false);
+                            resetBldForm();
+                            setIsBulkMode(false);
+                        }} textColor="#666" style={styles.flexBtn}>{i18n.t('common.cancel')}</Button>
+                    </View>
+                </Modal>
+
+                <DeleteConfirmationDialog
+                    visible={deleteDialogVisible}
+                    onDismiss={() => setDeleteDialogVisible(false)}
+                    onConfirm={handleDelete}
+                    title={i18n.t('residences.deleteTitle')}
+                    message={i18n.t('residences.deleteMessage')}
+                />
+
+                <CenteredNotification
+                    visible={notification.visible}
+                    message={notification.message}
+                    type={notification.type}
+                    onDismiss={() => setNotification(prev => ({ ...prev, visible: false }))}
+                />
+            </Portal>
+
+            {/* Export Choice Modal */}
+            <Portal>
+                <Modal visible={isExportModalVisible} onDismiss={() => setExportModalVisible(false)} contentContainerStyle={styles.exportModal}>
+                    <View style={styles.exportIconHeader}>
+                        <MaterialCommunityIcons name="file-export-outline" size={48} color={Colors.primary} />
+                    </View>
+                    <Text variant="headlineSmall" style={styles.exportTitle}>{i18n.t('residenceDetail.export')}</Text>
+                    <Text style={styles.exportSubtitle}>{i18n.t('residences.pickFormat')}</Text>
+
+                    <View style={styles.exportOptions}>
+                        <TouchableOpacity style={styles.exportOption} onPress={() => confirmExport('PDF')}>
+                            <View style={[styles.exportOptionIcon, { backgroundColor: '#FFEBEE' }]}>
+                                <MaterialCommunityIcons name="file-pdf-box" size={32} color="#D32F2F" />
+                            </View>
+                            <Text style={styles.exportOptionText}>PDF Report</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity style={styles.exportOption} onPress={() => confirmExport('CSV')}>
+                            <View style={[styles.exportOptionIcon, { backgroundColor: '#E8F5E9' }]}>
+                                <MaterialCommunityIcons name="file-excel" size={32} color="#2E7D32" />
+                            </View>
+                            <Text style={styles.exportOptionText}>CSV Data</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    <Button onPress={() => setExportModalVisible(false)} style={{ marginTop: 20 }}>{i18n.t('common.cancel')}</Button>
+                </Modal>
+            </Portal>
+
+        </View >
+    );
+};
+
+const ActionCard = ({ icon, label, color, onPress }: any) => {
+    const styles = actionStyles;
+    return (
+        <TouchableOpacity style={styles.actionCard} onPress={onPress}>
+            <View style={[styles.actionIcon, { backgroundColor: color + '15' }]}>
+                <MaterialCommunityIcons name={icon} size={28} color={color} />
+            </View>
+            <Text variant="labelMedium" style={styles.actionLabel}>{label}</Text>
+        </TouchableOpacity>
+    );
+};
+
+const actionStyles = StyleSheet.create({
+    actionCard: {
+        width: 100,
+        alignItems: 'center',
+        paddingVertical: 15,
+        backgroundColor: 'white',
+        borderRadius: 20,
+        elevation: 4,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.15,
+        shadowRadius: 8,
+    },
+    actionIcon: {
+        width: 48,
+        height: 48,
+        borderRadius: 14,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: 8,
+    },
+    actionLabel: { color: Colors.textPrimary, textAlign: 'center', fontSize: 12, fontWeight: '500' },
+});
+
+const styles = StyleSheet.create({
+    container: { flex: 1, backgroundColor: '#F8F9FA' },
+    headerBG: { position: 'absolute', top: 0, left: 0, right: 0, height: 160, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 },
+    header: { paddingHorizontal: 25, paddingTop: 10, paddingBottom: 25, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    headerTitle: { color: 'white', fontWeight: 'bold', flex: 1, textAlign: 'center' },
+    backBtn: { padding: 8 },
+    content: { paddingHorizontal: 20, paddingVertical: 10, alignItems: 'center' },
+    webContainer: { width: '100%', maxWidth: 800 },
+    summaryCard: {
+        backgroundColor: 'rgba(255,255,255,0.9)',
+        borderRadius: 24,
+        padding: 15,
+        marginBottom: 20,
+        width: '100%',
+    },
+    webSummaryCard: { padding: 25 },
+    summaryStats: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        width: '100%',
+    },
+    statWidget: {
+        flex: 1,
+        paddingVertical: 5,
+    },
+    horizontalWidget: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    statIconBox: {
+        width: 54,
+        height: 54,
+        borderRadius: 15,
+        justifyContent: 'center',
+        alignItems: 'center',
+        backgroundColor: 'white',
+        elevation: 2,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.1,
+        shadowRadius: 4,
+    },
+    mobileStatIconBox: {
+        width: 40,
+        height: 40,
+        borderRadius: 10,
+    },
+    statLabel: { color: Colors.textSecondary, fontSize: 11, fontWeight: '600', marginBottom: 2 },
+    statValue: { fontWeight: 'bold' },
+    statSub: { fontSize: 10, color: Colors.textTertiary, marginTop: 2 },
+    dividerVertical: { width: 1, height: 40, backgroundColor: '#EEE' },
+    webDividerVertical: { width: 1, height: 60, backgroundColor: '#F0F0F0' },
+    section: { marginBottom: 25, width: '100%' },
+    sectionHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        marginBottom: 15,
+    },
+    sectionTitle: { fontWeight: 'bold', color: Colors.textPrimary },
+    seeAll: { color: Colors.primary, fontWeight: '600' },
+    actionGrid: {
+        flexDirection: 'row',
+        marginTop: 10,
+        gap: 20,
+        justifyContent: 'center'
+    },
+    buildingCard: {
+        backgroundColor: 'white',
+        borderRadius: 20,
+        marginBottom: 12,
+        elevation: 1,
+    },
+    buildingContent: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        padding: 15,
+    },
+    addBuildingBtn: {
+        marginTop: 10,
+        borderRadius: 12,
+        borderColor: Colors.primary,
+    },
+    modal: { backgroundColor: 'white', padding: 24, margin: 20, borderRadius: 28, maxWidth: 400, width: '100%', alignSelf: 'center' },
+    modalMainTitle: { fontWeight: 'bold', marginBottom: 20, color: '#1A1A1A' },
+    input: { marginBottom: 12, backgroundColor: 'white' },
+    modalBtn: { borderRadius: 12, paddingVertical: 6, marginTop: 10 },
+    modalActions: { flexDirection: 'row-reverse', gap: 10, marginTop: 20 },
+    flexBtn: { flex: 1, borderRadius: 12 },
+    modalTabs: { flexDirection: 'row', backgroundColor: '#F5F5F5', borderRadius: 12, padding: 4, marginBottom: 20 },
+    modalTab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 10 },
+    activeTab: { backgroundColor: 'white', elevation: 2 },
+    tabText: { color: '#666', fontWeight: 'bold' },
+    activeTabText: { color: Colors.primary },
+    deleteModal: { backgroundColor: 'white', padding: 30, margin: 20, borderRadius: 24, alignItems: 'center' },
+    deleteIconContainer: { marginBottom: 20 },
+    deleteTitle: { fontWeight: 'bold', color: '#1A1A1A', marginBottom: 12, textAlign: 'center' },
+    deleteMessage: { color: '#666', textAlign: 'center', marginBottom: 24, lineHeight: 22 },
+    deleteActions: { flexDirection: 'row', gap: 12, width: '100%' },
+    cancelButton: { flex: 1, borderRadius: 12 },
+    deleteButton: { flex: 1, borderRadius: 12 },
+    fab: {
+        position: 'absolute',
+        margin: 16,
+        right: 0,
+        bottom: 80,
+        backgroundColor: Colors.primary,
+        borderRadius: 24,
+        elevation: 4
+    },
+    exportModal: { backgroundColor: 'white', padding: 30, margin: 20, borderRadius: 28, alignItems: 'center', maxWidth: 400, width: '100%', alignSelf: 'center' },
+    exportIconHeader: { marginBottom: 15 },
+    exportTitle: { fontWeight: 'bold', color: '#1A1A1A', marginBottom: 5 },
+    exportSubtitle: { color: '#666', marginBottom: 25, textAlign: 'center' },
+    exportOptions: { flexDirection: 'row', gap: 20, width: '100%', justifyContent: 'center' },
+    exportOption: { alignItems: 'center', width: 100 },
+    exportOptionIcon: { width: 64, height: 64, borderRadius: 16, justifyContent: 'center', alignItems: 'center', marginBottom: 8 },
+    exportOptionText: { fontWeight: '600', color: '#333', fontSize: 13 },
+});
