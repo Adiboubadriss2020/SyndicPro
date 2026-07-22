@@ -3,8 +3,8 @@ import { View, StyleSheet, Alert, TouchableOpacity, KeyboardAvoidingView, Platfo
 import { Button, Text, TextInput, Checkbox, Surface } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Theme } from '../../constants/Theme';
-import { Colors } from '../../constants/Colors';
+import { Theme } from '../../../constants/Theme';
+import { Colors } from '../../../constants/Colors';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 const { width } = Dimensions.get('window');

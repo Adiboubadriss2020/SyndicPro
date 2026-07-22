@@ -1,6 +1,7 @@
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system";
+import { Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import * as XLSX from "xlsx";
 
@@ -232,8 +233,8 @@ export const ExportService = {
         document.body.removeChild(link);
       } else {
         const wbout = XLSX.write(workbook, { type: 'base64', bookType: 'xlsx' });
-        const fileUri = `${FileSystem.documentDirectory}${filename}.xlsx`;
-        await FileSystem.writeAsStringAsync(fileUri, wbout, { encoding: FileSystem.EncodingType.Base64 });
+        const fileUri = `${Paths.document.uri}${filename}.xlsx`;
+        await FileSystem.writeAsStringAsync(fileUri, wbout, { encoding: 'base64' });
 
         if (await Sharing.isAvailableAsync()) {
           await Sharing.shareAsync(fileUri, {
@@ -267,7 +268,7 @@ export const ExportService = {
     const csvContent = [header, ...rows].join("\n");
     // ... keeps rest of logic
 
-    const fileUri = `${FileSystem.documentDirectory}${filename}.csv`;
+    const fileUri = `${Paths.document.uri}${filename}.csv`;
 
     try {
       if (Platform.OS === "web") {
@@ -283,7 +284,7 @@ export const ExportService = {
         link.click();
         document.body.removeChild(link);
       } else {
-        const fileUri = `${FileSystem.documentDirectory}${filename}.csv`;
+        const fileUri = `${Paths.document.uri}${filename}.csv`;
         await FileSystem.writeAsStringAsync(fileUri, csvContent);
         if (await Sharing.isAvailableAsync()) {
           await Sharing.shareAsync(fileUri);
@@ -309,7 +310,8 @@ export const ExportService = {
     period: string,
     residenceName: string = "Résidence SyndicPro",
     buildingName: string = "Immeuble Principal",
-    details?: { syndicAmount?: number; rentAmount?: number }
+    details?: { syndicAmount?: number; rentAmount?: number },
+    isPaid?: boolean
   ) {
     await this.generateBulkFactors([{
       tenantName,
@@ -319,7 +321,8 @@ export const ExportService = {
       residenceName,
       buildingName,
       syndicAmount: details?.syndicAmount,
-      rentAmount: details?.rentAmount
+      rentAmount: details?.rentAmount,
+      isPaid
     }]);
   },
   /**
@@ -333,7 +336,8 @@ export const ExportService = {
     residenceName?: string,
     buildingName?: string,
     syndicAmount?: number,
-    rentAmount?: number
+    rentAmount?: number,
+    isPaid?: boolean
   }>) {
     if (invoices.length === 0) {
       alert("Aucune facture à générer");
@@ -343,14 +347,20 @@ export const ExportService = {
     const invoiceDate = new Date().toLocaleDateString();
 
     const pagesHtml = invoices.map((inv, index) => {
-      const transactionId = `REC-${Date.now().toString().slice(-6)}-${index + 1}`;
+      const isPaid = inv.isPaid !== false;
+      const transactionId = `${isPaid ? 'REC' : 'FAC'}-${Date.now().toString().slice(-6)}-${index + 1}`;
       const resName = inv.residenceName || "Résidence SyndicPro";
       const bldName = inv.buildingName || "Immeuble Principal";
+      const stampText = isPaid ? 'VALIDÉ / PAYÉ' : 'NON PAYÉ';
+      const stampClass = isPaid ? 'paid' : 'unpaid';
+      const docHeader = isPaid ? 'REÇU' : 'FACTURE';
+      const cachetLabel = (resName).toUpperCase().substring(0, 22);
+      const cachetColor = isPaid ? '#1d51b1ff' : '#030514ff';
 
       return `
         <div class="page-container" style="${index < invoices.length - 1 ? 'page-break-after: always;' : ''}">
             <div class="container">
-                <div class="status-stamp">VALIDÉ / PAYÉ</div>
+                <div class="status-stamp ${stampClass}">${stampText}</div>
 
                 <div class="header">
                     <div class="logo-section">
@@ -360,7 +370,7 @@ export const ExportService = {
                         </div>
                     </div>
                     <div class="invoice-meta">
-                        <h2>REÇU</h2>
+                        <h2>${docHeader}</h2>
                         <div class="meta-item">N°: ${transactionId}</div>
                         <div class="meta-item">Date: ${invoiceDate}</div>
                     </div>
@@ -424,6 +434,27 @@ export const ExportService = {
                         </div>
                     </div>
                 </div>
+
+                <!-- Cachet SVG dynamique -->
+                <svg width="140" height="140" viewBox="0 0 140 140"
+                     style="position:absolute; bottom:80px; right:30px; opacity:0.22; transform:rotate(-18deg);"
+                     xmlns="http://www.w3.org/2000/svg">
+                  <defs>
+                    <path id="outerArc${index}" d="M 70,70 m -54,0 a 54,54 0 1,1 108,0 a 54,54 0 1,1 -108,0"/>
+                    <path id="innerArc${index}" d="M 70,70 m -42,0 a 42,42 0 1,1 84,0 a 42,42 0 1,1 -84,0"/>
+                  </defs>
+                  <circle cx="70" cy="70" r="62" fill="none" stroke="${cachetColor}" stroke-width="3"/>
+                  <circle cx="70" cy="70" r="54" fill="none" stroke="${cachetColor}" stroke-width="1" stroke-dasharray="4 3"/>
+                  <circle cx="70" cy="70" r="44" fill="none" stroke="${cachetColor}" stroke-width="1"/>
+                  <text font-size="10" fill="${cachetColor}" font-weight="bold" font-family="Helvetica" letter-spacing="2.5">
+                    <textPath href="#outerArc${index}" startOffset="8%">${cachetLabel}</textPath>
+                  </text>
+                  <text font-size="8.5" fill="${cachetColor}" font-family="Helvetica" letter-spacing="2">
+                    <textPath href="#innerArc${index}" startOffset="22%">GESTION IMMOBILIÈRE</textPath>
+                  </text>
+                  <text x="70" y="64" text-anchor="middle" font-size="20" fill="${cachetColor}" font-family="Helvetica" font-weight="bold">✦</text>
+                  <text x="70" y="84" text-anchor="middle" font-size="9" fill="${cachetColor}" font-family="Helvetica" font-weight="bold" letter-spacing="1">OFFICIEL</text>
+                </svg>
 
                 <div class="footer">
                     <p>Merci pour votre confiance. Pour toute question, contactez votre gestionnaire SyndicPro.</p>
@@ -492,7 +523,9 @@ export const ExportService = {
                         .total-value { float: right; font-weight: bold; }
                         .total-amount { font-size: 20px; font-weight: bold; color: #1A237E; }
 
-                        .status-stamp { position: absolute; top: 280px; right: 50px; transform: rotate(-20deg); border: 4px solid #4CAF50; color: #4CAF50; font-size: 18px; font-weight: bold; padding: 8px 15px; text-transform: uppercase; background: white; opacity: 0.7; }
+                        .status-stamp { position: absolute; top: 280px; right: 50px; transform: rotate(-20deg); font-size: 18px; font-weight: bold; padding: 8px 15px; text-transform: uppercase; background: white; opacity: 0.7; }
+                        .status-stamp.paid { border: 4px solid #4CAF50; color: #4CAF50; }
+                        .status-stamp.unpaid { border: 4px solid #f44336; color: #f44336; }
                         
                         .footer { margin-top: 80px; text-align: center; border-top: 1px solid #eee; padding-top: 20px; font-size: 11px; color: #999; clear: both; }
                     </style>

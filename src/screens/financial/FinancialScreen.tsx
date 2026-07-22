@@ -599,9 +599,9 @@ export const FinancialScreen = ({ route }: any) => {
                                 setShowAdminBox(!showAdminBox);
                                 setShowNotifBox(false);
                             }}>
-                                <Avatar.Image
-                                    size={35}
-                                    source={require('../../assets/profile.jpg')}
+                                <Avatar.Icon
+                                    size={40}
+                                    icon="account"
                                 />
                             </TouchableOpacity>
                             {showAdminBox && (
@@ -609,7 +609,7 @@ export const FinancialScreen = ({ route }: any) => {
                                     <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: isMobile ? 20 : 40, width: 220 }]} elevation={5}>
                                         <View style={styles.popoverHeader}>
                                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                                                <Avatar.Image size={30} source={require('../../assets/profile.jpg')} />
+                                                <Avatar.Icon size={30} icon="account" />
                                                 <Text variant="bodyMedium" style={{ fontWeight: 'bold' }}>Admin</Text>
                                             </View>
                                             <IconButton icon="close" size={18} onPress={() => setShowAdminBox(false)} />

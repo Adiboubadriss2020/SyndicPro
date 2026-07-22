@@ -14,7 +14,7 @@ import { CenteredNotification } from '../../components/CenteredNotification';
 export const SettingsScreen = ({ navigation }: any) => {
     const { language, changeLanguage } = useLanguage();
     const { user, logout } = useAuth();
-    const { goal, updateGoal } = useData();
+    const { goal, updateGoal, allowPDFForLate, setAllowPDFForLate } = useData();
     const { isMobile } = useResponsive();
 
     const [goalAmount, setGoalAmount] = React.useState(goal.amount.toString());
@@ -47,7 +47,7 @@ export const SettingsScreen = ({ navigation }: any) => {
                 {/* Profile Header Card */}
                 <Surface style={[styles.profileCard, !isMobile && { alignSelf: 'center', width: '90%', maxWidth: 800 }]} elevation={2}>
                     <View style={styles.profileContent}>
-                        <Avatar.Image size={65} source={require('../../assets/profile.jpg')} />
+                        <Avatar.Icon size={65} icon="account" />
                         <View style={{ flex: 1, marginLeft: 15 }}>
                             <Text variant="titleLarge" style={{ fontWeight: 'bold' }}>
                                 {user?.displayName || "Admin User"}
@@ -77,6 +77,29 @@ export const SettingsScreen = ({ navigation }: any) => {
                             description={getLanguageLabel()}
                             left={() => <List.Icon icon="translate" color={Colors.textSecondary} />}
                             right={() => <View style={styles.comingSoon}><Text style={styles.comingSoonText}>Bientôt</Text></View>}
+                        />
+                        <List.Item
+                            title={i18n.t('settings.allowPDFForLate')}
+                            left={() => <List.Icon icon="file-pdf-box" color={Colors.primary} />}
+                            right={() => (
+                                <Switch
+                                    value={allowPDFForLate}
+                                    onValueChange={setAllowPDFForLate}
+                                    color={Colors.primary}
+                                />
+                            )}
+                        />
+                    </List.Section>
+                    <Divider />
+
+                    <List.Section style={styles.section}>
+                        <List.Subheader style={styles.subheader}>Communications</List.Subheader>
+                        <List.Item
+                            title="WhatsApp Gateway"
+                            description="Connectez votre compte pour les envois auto"
+                            left={props => <List.Icon {...props} icon="whatsapp" color="#25D366" />}
+                            onPress={() => navigation.navigate('WhatsAppSettings')}
+                            right={props => <List.Icon {...props} icon="chevron-right" />}
                         />
                     </List.Section>
                     <Divider />

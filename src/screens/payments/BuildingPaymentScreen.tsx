@@ -56,6 +56,7 @@ export const BuildingPaymentScreen = ({ route, navigation }: BuildingPaymentScre
     message: '',
     type: 'success'
   });
+  const [selectedMethod, setSelectedMethod] = useState<any>("Cash");
   const [bulkPaymentDate] = useState(new Date().toISOString().split("T")[0]);
   const [isMonthDropdownVisible, setIsMonthDropdownVisible] = useState(false);
   const [isYearDropdownVisible, setIsYearDropdownVisible] = useState(false);
@@ -133,12 +134,13 @@ export const BuildingPaymentScreen = ({ route, navigation }: BuildingPaymentScre
 
   const generateMonthsAhead = () => {
     const currentDate = new Date();
-    const monthsAhead = [];
-    for (let i = 0; i < 6; i++) {
+    const allMonths = [];
+    // Include 12 months in the past
+    for (let i = -12; i <= 6; i++) {
       const date = new Date(currentDate.getFullYear(), currentDate.getMonth() + i);
-      monthsAhead.push({ month: date.getMonth(), year: date.getFullYear(), label: `${months[date.getMonth()]} ${date.getFullYear()}` });
+      allMonths.push({ month: date.getMonth(), year: date.getFullYear(), label: `${months[date.getMonth()]} ${date.getFullYear()}` });
     }
-    return monthsAhead;
+    return allMonths;
   };
 
   const monthsAhead = generateMonthsAhead();
@@ -175,7 +177,7 @@ export const BuildingPaymentScreen = ({ route, navigation }: BuildingPaymentScre
     setIsYearDropdownVisible(false);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (selectedApartments.length === 0) {
       showNotification("❌ Veuillez sélectionner au moins un appartement", 'error');
       return;
@@ -186,23 +188,31 @@ export const BuildingPaymentScreen = ({ route, navigation }: BuildingPaymentScre
     const targetMonthlyPeriod = `${targetMonthName} ${targetYearStr}`;
     const targetYearlyPeriod = targetYearStr;
 
-    selectedApartments.forEach((apartmentId) => {
-      const periodPayment = payments.find((p) => {
-        if (p.apartmentId !== apartmentId || p.status === "Paid") return false;
-        const pPeriod = (p.period || "").toLowerCase().trim();
-        if (filterMode === "monthly") return pPeriod === targetMonthlyPeriod || pPeriod === targetYearlyPeriod;
-        else return pPeriod === targetYearlyPeriod || (pPeriod.includes("year") && pPeriod.includes(targetYearStr));
-      });
+    try {
+      for (const apartmentId of selectedApartments) {
+        const periodPayment = payments.find((p) => {
+          if (p.apartmentId !== apartmentId || p.status === "Paid") return false;
+          const pPeriod = (p.period || "").toLowerCase().trim();
+          if (filterMode === "monthly") return pPeriod === targetMonthlyPeriod || pPeriod === targetYearlyPeriod;
+          else return pPeriod === targetYearlyPeriod || (pPeriod.includes("year") && pPeriod.includes(targetYearStr));
+        });
 
-      if (periodPayment) markPaymentReceived(periodPayment.id, bulkPaymentDate);
-      else bulkMarkPayments(apartmentId, 1, bulkPaymentDate);
-    });
+        if (periodPayment) {
+          await markPaymentReceived(periodPayment.id, bulkPaymentDate, selectedMethod);
+        } else {
+          await bulkMarkPayments(apartmentId, 1, bulkPaymentDate, selectedMethod);
+        }
+      }
 
-    const periodLabel = filterMode === "monthly" ? `${months[selectedMonth]} ${selectedYear}` : selectedYear.toString();
-    showNotification(`✅ ${selectedApartments.length} paiement(s) enregistré(s) for ${periodLabel}`);
-    setSelectedApartments([]);
-    setSelectAll(false);
-    closeDropdowns();
+      const periodLabel = filterMode === "monthly" ? `${months[selectedMonth]} ${selectedYear}` : selectedYear.toString();
+      showNotification(`✅ ${selectedApartments.length} paiement(s) enregistré(s) for ${periodLabel}`);
+      setSelectedApartments([]);
+      setSelectAll(false);
+      closeDropdowns();
+    } catch (error) {
+      console.error("Error saving payments:", error);
+      showNotification("❌ Erreur lors de l'enregistrement des paiements", 'error');
+    }
   };
 
   const renderApartmentCard = ({ item: apartment }: { item: any }) => {
@@ -316,7 +326,7 @@ export const BuildingPaymentScreen = ({ route, navigation }: BuildingPaymentScre
             theme={{ colors: { text: '#fff' } }}
           />
           <View style={styles.filterContainer}>
-            <Text variant="bodySmall" style={styles.filterMessage}>{filterMode === "monthly" ? "📅 Affichage des 6 prochains mois" : "📅 Affichage des 6 prochaines années"}</Text>
+            <Text variant="bodySmall" style={styles.filterMessage}>{filterMode === "monthly" ? "📅 Mois précédents et à venir" : "📅 Affichage des 6 prochaines années"}</Text>
             <View style={styles.filterToggle}>
               <TouchableOpacity style={[styles.filterButton, filterMode === "monthly" && styles.activeFilterButton]} onPress={() => handleFilterChange("monthly")}><Text style={[styles.filterButtonText, filterMode === "monthly" && styles.activeFilterText]}>Mensuel</Text></TouchableOpacity>
               <TouchableOpacity style={[styles.filterButton, filterMode === "yearly" && styles.activeFilterButton]} onPress={() => handleFilterChange("yearly")}><Text style={[styles.filterButtonText, filterMode === "yearly" && styles.activeFilterText]}>Annuel</Text></TouchableOpacity>
@@ -333,6 +343,24 @@ export const BuildingPaymentScreen = ({ route, navigation }: BuildingPaymentScre
           </View>
         </SafeAreaView>
       </LinearGradient>
+
+      <View style={styles.methodBar}>
+        <Text style={styles.methodLabel}>Mode de paiement:</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.methodScroll}>
+          {["Cash", "Virement", "Chèque", "Autre"].map((m) => (
+            <Chip
+              key={m}
+              selected={selectedMethod === m}
+              onPress={() => setSelectedMethod(m)}
+              style={[styles.methodChip, selectedMethod === m && styles.activeMethodChip]}
+              textStyle={[styles.methodChipText, selectedMethod === m && styles.activeMethodChipText]}
+              showSelectedOverlay
+            >
+              {m}
+            </Chip>
+          ))}
+        </ScrollView>
+      </View>
 
       <View style={[styles.selectionActions, !isMobile && styles.webSelectionActions]}>
         <View style={styles.selectAllContainer}><TouchableOpacity style={styles.selectAllButton} onPress={() => handleSelectAll(!selectAll)}><MaterialCommunityIcons name={selectAll ? "checkbox-marked" : "checkbox-blank-outline"} size={24} color={Colors.primary} /><Text style={styles.selectAllText}>Sélectionner tous ({filteredApartments.length})</Text></TouchableOpacity></View>
@@ -505,5 +533,39 @@ const styles = StyleSheet.create({
     width: 'auto',
     minWidth: 200,
     maxWidth: 300
+  },
+  methodBar: {
+    backgroundColor: '#fff',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eee',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12
+  },
+  methodLabel: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: Colors.textSecondary,
+    textTransform: 'uppercase'
+  },
+  methodScroll: {
+    gap: 8,
+    paddingRight: 16
+  },
+  methodChip: {
+    backgroundColor: '#f0f0f0',
+    height: 32
+  },
+  activeMethodChip: {
+    backgroundColor: Colors.primary
+  },
+  methodChipText: {
+    fontSize: 12,
+    color: Colors.textPrimary
+  },
+  activeMethodChipText: {
+    color: '#fff'
   }
 });

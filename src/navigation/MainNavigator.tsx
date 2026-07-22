@@ -13,6 +13,8 @@ import { SettingsScreen } from "../screens/settings/SettingsScreen";
 import { ProfileScreen } from "../screens/settings/ProfileScreen";
 import { DataManagementScreen } from "../screens/settings/DataManagementScreen";
 import { ExcelGuideScreen } from "../screens/settings/ExcelGuideScreen";
+import { WhatsAppSettingsScreen } from "../screens/settings/WhatsAppSettingsScreen";
+import { WhatsAppSendTest } from "../screens/settings/WhatsAppSendTest";
 import { NotificationHistoryScreen } from "../screens/dashboard/NotificationHistoryScreen";
 import { Colors } from "../constants/Colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -68,6 +70,8 @@ const SettingsNavigator = () => {
       <Stack.Screen name="MainSettings" component={SettingsScreen} />
       <Stack.Screen name="DataManagement" component={DataManagementScreen} />
       <Stack.Screen name="ExcelGuide" component={ExcelGuideScreen} />
+      <Stack.Screen name="WhatsAppSettings" component={WhatsAppSettingsScreen} />
+      <Stack.Screen name="WhatsAppSendTest" component={WhatsAppSendTest} />
     </Stack.Navigator>
   );
 };
@@ -217,10 +221,21 @@ export const MainNavigator = () => {
               ),
             }}
           />
+          <Tab.Screen
+            name="Settings"
+            component={SettingsNavigator}
+            options={{
+              tabBarButton: () => null, // hidden from tab bar
+              tabBarLabel: i18n.t("nav.settings") || "Paramètres",
+              tabBarIcon: ({ color, size }) => (
+                <MaterialCommunityIcons name="cog" color={color} size={size} />
+              ),
+            }}
+          />
         </Tab.Navigator>
 
         {/* ChatBot Overlay */}
-        <ChatBot />
+        {/* <ChatBot /> */}
       </View>
     </View>
   );

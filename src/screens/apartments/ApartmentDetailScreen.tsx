@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { ScrollView, View, StyleSheet, TouchableOpacity, Alert, Linking, Platform } from "react-native";
-import { Text, Card, Avatar, Button, Surface, Chip, Portal, Modal, TextInput, IconButton, HelperText, Switch, Checkbox } from "react-native-paper";
+import { Text, Card, Avatar, Button, Surface, Chip, Portal, Modal, TextInput, IconButton, HelperText, Switch, Checkbox, Menu } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../../constants/Colors";
 import { useData, isPaymentLate as dataContextIsPaymentLate } from "../../context/DataContext";
@@ -16,6 +16,7 @@ import { CountUpText } from "../../components/CountUpText";
 import { CenteredNotification } from "../../components/CenteredNotification";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system";
+import { Paths } from "expo-file-system";
 
 // Utility function to safely add opacity to colors
 const addOpacityToColor = (color: string, opacity: string) => {
@@ -41,6 +42,7 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
     bulkMarkPayments,
     includeRent,
     setIncludeRent,
+    allowPDFForLate,
   } = useData();
   const { isMobile } = useResponsive();
 
@@ -74,6 +76,7 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
       setEditContractEndDate(apartment.contractEndDate || "");
       setEditContractFileUri(apartment.contractFileUri || null);
       setEditContractFileName(apartment.contractFileUri ? i18n.t('apartments.contractFile') : null);
+      setEditUnitType(apartment.unitType || "appartement");
     }
   }, [isEditModalVisible, apartment]);
 
@@ -95,11 +98,13 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
   const [editContractEndDate, setEditContractEndDate] = useState(apartment?.contractEndDate || "");
   const [editContractFileUri, setEditContractFileUri] = useState<string | null>(apartment?.contractFileUri || null);
   const [editContractFileName, setEditContractFileName] = useState<string | null>(apartment?.contractFileUri ? i18n.t('apartments.contractFile') : null);
+  const [editUnitType, setEditUnitType] = useState<"appartement" | "bureau">(apartment?.unitType || "appartement");
   const [activeDatePicker, setActiveDatePicker] = useState<"start" | "end" | null>(null);
   const [tempDate, setTempDate] = useState(new Date().toISOString().split("T")[0]);
   const [deletePaymentDialogVisible, setDeletePaymentDialogVisible] = useState(false);
   const [paymentToDelete, setPaymentToDelete] = useState<any>(null);
   const [bulkPaymentDate] = useState(new Date().toISOString().split("T")[0]);
+  const [floorMenuVisible, setFloorMenuVisible] = useState(false);
 
   if (!apartment) return null;
 
@@ -152,9 +157,10 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
       updateApartment({
         ...apartment,
         unitNumber: editUnitNumber,
+        unitType: editUnitType,
         tenantName: editIsVacant ? "" : editTenant,
         tenantContact: editIsVacant ? "" : editTenantContact,
-        floor: parseInt(editFloor) || apartment.floor,
+        floor: editFloor !== '' ? parseInt(editFloor) : apartment.floor,
         monthlyFee: totalMonthlyFee,
         yearlyFee: totalMonthlyFee * 12,
         paymentFrequency: editPaymentFrequency as "Monthly" | "Yearly",
@@ -276,13 +282,9 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
 
         // Check if it's a remote URL or local file
         if (fileUri.startsWith('http')) {
-          if (!FileSystem.documentDirectory) {
-            Alert.alert(i18n.t('common.error'), "Device storage not accessible");
-            return;
-          }
           const downloadRes = await FileSystem.downloadAsync(
             fileUri,
-            FileSystem.documentDirectory + `Contrat_${apartment.id}.pdf`
+            Paths.document.uri + `Contrat_${apartment.id}.pdf`
           );
           await Sharing.shareAsync(downloadRes.uri);
         } else {
@@ -351,7 +353,8 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
         {
           syndicAmount: syndicAmount,
           rentAmount: rentAmount
-        }
+        },
+        payment.status === "Paid"
       );
       showNotification(i18n.t('apartments.invoiceGenerated'));
     } catch (error: any) {
@@ -416,7 +419,12 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
           </View>
         </View>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
+        <View style={{ flex: 1 }}>
+          <ScrollView
+            style={{ flex: 1 }}
+            showsVerticalScrollIndicator={true}
+            contentContainerStyle={{ paddingBottom: 150, flexGrow: 1 }}
+          >
           <View style={styles.content}>
             <View style={styles.webContainer}>
               {/* Header Widget Style */}
@@ -434,7 +442,7 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
                       </Text>
                       <View style={styles.statusRow}>
                         <MaterialCommunityIcons name="map-marker" size={16} color={Colors.textSecondary} />
-                        <Text style={{ color: Colors.textSecondary }}>{building?.name}, Etage {apartment.floor}</Text>
+                        <Text style={{ color: Colors.textSecondary }}>{building?.name}, {apartment.floor === 0 ? 'RDC' : `Étage ${apartment.floor}`}</Text>
                       </View>
                       {apartment.tenantContact && (
                         <View style={[styles.statusRow, { marginTop: 2 }]}>
@@ -442,6 +450,26 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
                           <Text style={{ color: Colors.primary, fontWeight: "bold" }}>{apartment.tenantContact}</Text>
                         </View>
                       )}
+                      {/* Unit Type badge + toggle */}
+                      <View style={[styles.statusRow, { marginTop: 6 }]}>
+                        <TouchableOpacity
+                          onPress={() => updateApartment({ ...apartment, unitType: apartment.unitType === 'bureau' ? 'appartement' : 'bureau' })}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 6,
+                            backgroundColor: apartment.unitType === 'bureau' ? '#EDE7F6' : Colors.primary + '15',
+                            paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20 }}
+                        >
+                          <MaterialCommunityIcons
+                            name={apartment.unitType === 'bureau' ? 'briefcase-outline' : 'home-outline'}
+                            size={14}
+                            color={apartment.unitType === 'bureau' ? '#7C4DFF' : Colors.primary}
+                          />
+                          <Text style={{ fontSize: 12, fontWeight: 'bold',
+                            color: apartment.unitType === 'bureau' ? '#7C4DFF' : Colors.primary }}>
+                            {apartment.unitType === 'bureau' ? i18n.t('apartments.unitTypeBureau') : i18n.t('apartments.unitTypeAppartement')}
+                          </Text>
+                          <MaterialCommunityIcons name="pencil-outline" size={11} color={apartment.unitType === 'bureau' ? '#7C4DFF' : Colors.primary} />
+                        </TouchableOpacity>
+                      </View>
                     </View>
                   </View>
 
@@ -654,33 +682,28 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
                             </View>
 
                             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                              {isCurrentMonth ? (
-                                <View style={{ alignItems: 'center', marginLeft: 10 }}>
-                                  <Switch
-                                    value={payment.status === 'Paid'}
-                                    onValueChange={(val) => {
-                                      if (val) {
-                                        markPaymentReceived(payment.id);
-                                        showNotification(i18n.t('apartments.paymentMarkedReceived'));
-                                      } else {
-                                        console.log("REVERTING PAYMENT VIA TOGGLE:", payment.id);
-                                        revertPayment(payment.id);
-                                        showNotification(i18n.t('apartments.paymentMarkedUnpaid'));
-                                      }
-                                    }}
-                                    color={Colors.success}
-                                  />
-                                  <Text variant="labelSmall" style={{ fontSize: 9, color: Colors.textSecondary, marginTop: 2 }}>
-                                    {payment.status === 'Paid' ? i18n.t('financial.paid') : i18n.t('financial.unpaid')}
-                                  </Text>
-                                </View>
-                              ) : null}
+                              <View style={{ alignItems: 'center', marginLeft: 10 }}>
+                                <Switch
+                                  value={payment.status === 'Paid'}
+                                  onValueChange={(val) => {
+                                    if (val) {
+                                      markPaymentReceived(payment.id);
+                                      showNotification(i18n.t('apartments.paymentMarkedReceived'));
+                                    } else {
+                                      revertPayment(payment.id);
+                                      showNotification(i18n.t('apartments.paymentMarkedUnpaid'));
+                                    }
+                                  }}
+                                  color={Colors.success}
+                                />
+                                <Text variant="labelSmall" style={{ fontSize: 9, color: Colors.textSecondary, marginTop: 2 }}>
+                                  {payment.status === 'Paid' ? i18n.t('financial.paid') : i18n.t('financial.unpaid')}
+                                </Text>
+                              </View>
 
-                              {payment.status === "Paid" && (
-                                <TouchableOpacity onPress={() => handleDownloadInvoice(payment)} style={[styles.downloadBtn, isCurrentMonth && { marginLeft: 5 }]}>
-                                  <MaterialCommunityIcons name="file-download-outline" size={22} color={Colors.primary} />
-                                </TouchableOpacity>
-                              )}
+                              <TouchableOpacity onPress={() => handleDownloadInvoice(payment)} style={[styles.downloadBtn, { marginLeft: 5 }]}>
+                                <MaterialCommunityIcons name="file-download-outline" size={22} color={Colors.primary} />
+                              </TouchableOpacity>
                             </View>
                           </View>
                         </Surface>
@@ -693,14 +716,66 @@ export const ApartmentDetailScreen = ({ route, navigation }: any) => {
             </View>
           </View>
         </ScrollView >
+      </View>
       </SafeAreaView >
 
       <Portal>
         <Modal visible={isEditModalVisible} onDismiss={() => setEditModalVisible(false)} contentContainerStyle={styles.modal}>
           <Text variant="titleLarge" style={styles.modalMainTitle}>{i18n.t("apartments.editUnit")}</Text>
+          
+          {/* Unit Type Toggle (Appartement / Bureau) */}
+          <View style={{ flexDirection: 'row', backgroundColor: '#F0F0F0', borderRadius: 10, padding: 4, marginBottom: 14 }}>
+            <TouchableOpacity
+              onPress={() => setEditUnitType('appartement')}
+              style={[{ flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 8, flexDirection: 'row', justifyContent: 'center', gap: 6 },
+                editUnitType === 'appartement' && { backgroundColor: 'white', elevation: 2 }]}
+            >
+              <MaterialCommunityIcons name="home-outline" size={16} color={editUnitType === 'appartement' ? Colors.primary : '#999'} />
+              <Text style={{ fontWeight: 'bold', color: editUnitType === 'appartement' ? Colors.primary : '#999', fontSize: 13 }}>{i18n.t('apartments.unitTypeAppartement')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setEditUnitType('bureau')}
+              style={[{ flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 8, flexDirection: 'row', justifyContent: 'center', gap: 6 },
+                editUnitType === 'bureau' && { backgroundColor: 'white', elevation: 2 }]}
+            >
+              <MaterialCommunityIcons name="briefcase-outline" size={16} color={editUnitType === 'bureau' ? '#7C4DFF' : '#999'} />
+              <Text style={{ fontWeight: 'bold', color: editUnitType === 'bureau' ? '#7C4DFF' : '#999', fontSize: 13 }}>{i18n.t('apartments.unitTypeBureau')}</Text>
+            </TouchableOpacity>
+          </View>
+
           <View style={{ flexDirection: "row", gap: 10, marginBottom: 8 }}>
-            <TextInput label={i18n.t("apartments.unitNumberLabel")} value={editUnitNumber} onChangeText={setEditUnitNumber} style={{ flex: 1 }} mode="outlined" dense />
-            <TextInput label={i18n.t("buildings.floor")} value={editFloor} onChangeText={setEditFloor} style={{ flex: 1 }} mode="outlined" keyboardType="numeric" dense />
+            <TextInput label={editUnitType === 'bureau' ? i18n.t("apartments.officeNumberLabel") : i18n.t("apartments.unitNumberLabel")} value={editUnitNumber} onChangeText={setEditUnitNumber} style={{ flex: 1 }} mode="outlined" dense />
+            <View style={{ flex: 1 }}>
+              <Menu
+                visible={floorMenuVisible}
+                onDismiss={() => setFloorMenuVisible(false)}
+                anchor={
+                  <TouchableOpacity onPress={() => setFloorMenuVisible(true)}>
+                    <TextInput
+                      label={i18n.t("buildings.floor")}
+                      value={editFloor === '0' ? 'RDC' : editFloor}
+                      style={{ flex: 1 }}
+                      mode="outlined"
+                      editable={false}
+                      pointerEvents="none"
+                      dense
+                      right={<TextInput.Icon icon="chevron-down" />}
+                    />
+                  </TouchableOpacity>
+                }
+              >
+                {Array.from({ length: (building?.floors || 0) + 1 }, (_, i) => (
+                  <Menu.Item
+                    key={i}
+                    onPress={() => {
+                      setEditFloor(i.toString());
+                      setFloorMenuVisible(false);
+                    }}
+                    title={i === 0 ? "RDC" : i.toString()}
+                  />
+                ))}
+              </Menu>
+            </View>
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8, justifyContent: 'space-between' }}>
             <Text variant="bodyMedium">{i18n.t('apartments.markAsVacant')}</Text>

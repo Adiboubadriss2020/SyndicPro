@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(resourceData) {
+      return isAuthenticated() && resourceData.ownerId == request.auth.uid;
+    }
+
+    function isInitialOwner() {
+      return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    // User Profile Rules
+    match /users/{userId} {
+      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Generic Rules for all ownership-based collections
+    match /{collectionName}/{docId} {
+      // Allow list/get if the user is the owner
+      allow read: if isOwner(resource.data);
+      
+      // Allow create if the user sets themselves as owner
+      allow create: if isInitialOwner();
+      
+      // Allow update if they are already the owner AND they don't change the ownerId
+      allow update: if isOwner(resource.data) && (request.resource.data.ownerId == request.auth.uid);
+      
+      // Allow delete if they are the owner
+      allow delete: if isOwner(resource.data);
+    }
+  }
+}

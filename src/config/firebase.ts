@@ -1,9 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { initializeAuth, getReactNativePersistence, Auth } from 'firebase/auth';
+import { initializeAuth, Auth, browserLocalPersistence, indexedDBLocalPersistence } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Your web app's Firebase configuration
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
 const firebaseConfig = {
     apiKey: "AIzaSyADuw0AJm9hkNsJhTGD2p73sRwwBerZOdQ",
     authDomain: "syndicpro-b4816.firebaseapp.com",
@@ -16,18 +17,22 @@ const firebaseConfig = {
 
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
 
-// Initialize Auth with AsyncStorage persistence
+// Initialize Auth with platform-appropriate persistence
 let auth: Auth;
-if (typeof getReactNativePersistence === 'function') {
+
+if (Platform.OS === 'web') {
+    auth = initializeAuth(app, {
+        persistence: [indexedDBLocalPersistence, browserLocalPersistence]
+    });
+} else {
+    // For native, use AsyncStorage with React Native persistence
+    const { getReactNativePersistence } = require('firebase/auth/react-native');
     auth = initializeAuth(app, {
         persistence: getReactNativePersistence(AsyncStorage)
     });
-} else {
-    // Fallback if the function is not available (e.g. during some build steps or misconfiguration)
-    const { getAuth } = require('firebase/auth');
-    auth = getAuth(app);
 }
 
-export { auth };
+export { auth, db };
 export default app;

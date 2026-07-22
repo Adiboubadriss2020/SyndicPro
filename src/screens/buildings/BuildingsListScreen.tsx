@@ -16,7 +16,9 @@ import i18n from '../../i18n';
 import { Image } from 'react-native';
 import { useResponsive } from '../../hooks/useResponsive';
 import { ResponsiveLayout } from '../../components/layout/ResponsiveLayout';
+import { DeleteConfirmationDialog } from '../../components/DeleteConfirmationDialog';
 import { CenteredNotification } from '../../components/CenteredNotification';
+import { getRowValue, downloadTemplate } from '../../utils/excelHelper';
 
 export const BuildingsListScreen = ({ route, navigation }: any) => {
     const residenceId = route?.params?.residenceId;
@@ -31,6 +33,8 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
     });
     const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
     const [menuVisible, setMenuVisible] = useState(false);
+    const [deleteDialogVisible, setDeleteDialogVisible] = useState(false);
+    const [itemToDelete, setItemToDelete] = useState<string | null>(null);
 
     const { isMobile, getColumns } = useResponsive();
     const numColumns = getColumns(1, 2, 3, 3);
@@ -52,6 +56,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
     const [newImage, setNewImage] = useState<string | null>(null);
     const [syndicAmount, setSyndicAmount] = useState('');
     const [targetResId, setTargetResId] = useState(residenceId || (residences[0]?.id));
+    const [targetResMenuVisible, setTargetResMenuVisible] = useState(false);
 
     const pickImage = async () => {
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -161,22 +166,23 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
     };
 
     const handleDeleteConfirm = (id: string) => {
-        // Confirmation Logic
-        Alert.alert(
-            i18n.t('common.confirm'),
-            i18n.t('buildings.deleteConfirm'),
-            [
-                { text: i18n.t('common.cancel'), style: 'cancel' },
-                {
-                    text: i18n.t('common.delete'),
-                    style: 'destructive',
-                    onPress: () => {
-                        deleteBuilding(id);
-                        showNotification(i18n.t('buildings.buildingDeleted'));
-                    }
-                }
-            ]
-        );
+        setItemToDelete(id);
+        setDeleteDialogVisible(true);
+    };
+
+    const handleDeleteFromDialog = async () => {
+        if (itemToDelete) {
+            try {
+                await deleteBuilding(itemToDelete);
+                showNotification(i18n.t('buildings.buildingDeleted'));
+            } catch (error) {
+                console.error('Error deleting building:', error);
+                showNotification(i18n.t('errors.generic') || 'Une erreur est survenue', 'error');
+            } finally {
+                setDeleteDialogVisible(false);
+                setItemToDelete(null);
+            }
+        }
     };
 
     const toggleSelection = (id: string) => {
@@ -188,17 +194,25 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
     const handleBulkDelete = () => {
         Alert.alert(
             i18n.t('common.confirm'),
-            `${i18n.t('residences.bulkDeleteConfirm')} ${selectedIds.length} ${i18n.t('nav.buildings')}`,
+            `${i18n.t('residences.bulkDeleteConfirm')} ${selectedIds.length} ${i18n.t('nav.buildings')}.\n\n${i18n.t('buildings.deleteMessage')}`,
             [
                 { text: i18n.t('common.cancel'), style: 'cancel' },
                 {
                     text: i18n.t('common.delete'),
                     style: 'destructive',
-                    onPress: () => {
-                        selectedIds.forEach(id => deleteBuilding(id));
-                        showNotification(`${selectedIds.length} ${i18n.t('buildings.buildingsDeleted')}`);
-                        setSelectedIds([]);
-                        setSelectionMode(false);
+                    onPress: async () => {
+                        try {
+                            for (const id of selectedIds) {
+                                await deleteBuilding(id);
+                            }
+                            showNotification(`${selectedIds.length} ${i18n.t('buildings.buildingsDeleted')}`);
+                        } catch (error) {
+                            console.error('Error bulk deleting buildings:', error);
+                            showNotification(i18n.t('errors.generic') || 'Une erreur est survenue', 'error');
+                        } finally {
+                            setSelectedIds([]);
+                            setSelectionMode(false);
+                        }
                     }
                 }
             ]
@@ -228,44 +242,59 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
 
             const sheetName = workbook.SheetNames[0];
             const sheet = workbook.Sheets[sheetName];
-            const data: any[] = XLSX.utils.sheet_to_json(sheet);
+            const rawData: any[] = XLSX.utils.sheet_to_json(sheet);
+
+            // Filter out completely empty or blank rows to prevent crashes
+            const data = rawData.filter(row => {
+                return Object.values(row).some(val => val !== null && val !== undefined && val.toString().trim() !== "");
+            });
 
             if (data.length === 0) {
                 setNotification({ visible: true, message: i18n.t('errors.fileEmpty'), type: 'error' });
                 return;
             }
 
+            const res = residences.find(r => r.id === targetResId);
+            const maxBuildings = res?.totalBuildings || 0;
+            const currentBldCount = buildings.filter(b => b.residenceId === targetResId).length;
+
             const existingNames = new Set(buildings.filter(b => b.residenceId === targetResId).map(b => b.name.toLowerCase()));
             const newBuildingsToImport: Building[] = [];
             const duplicates: string[] = [];
 
             data.forEach((row: any, index: number) => {
-                const bldName = (row.Name || row.name || row.nom || row.Nom || `Building ${index + 1}`).trim();
+                const bldName = getRowValue(row, ['nom', 'name', 'immeuble', 'building', 'nom_immeuble']).toString().trim() || `Immeuble ${index + 1}`;
 
                 if (existingNames.has(bldName.toLowerCase())) {
                     duplicates.push(bldName);
                     return;
                 }
+
+                // Check capacity constraint (don't exceed the totalBuildings set for the Residence)
+                if (maxBuildings > 0 && (currentBldCount + newBuildingsToImport.length + 1 > maxBuildings)) {
+                    throw new Error(`Limite d'immeubles atteinte pour la résidence "${res?.name || ''}". Maximum autorisé: ${maxBuildings}, actuel: ${currentBldCount}. L'importation de "${bldName}" à la ligne ${index + 1} a été bloquée.`);
+                }
+
                 existingNames.add(bldName.toLowerCase());
 
-                const res = residences.find(r => r.id === targetResId);
                 newBuildingsToImport.push({
                     id: `bld-bulk-${Date.now()}-${index}`,
                     residenceId: targetResId,
                     name: bldName,
-                    address: res?.address || row.Address || row.address || row.adresse || row.Adresse || i18n.t('errors.unknownAddress'),
-                    floors: parseInt(row.Floors || row.floors || row.etages || row.Etages || '5'),
-                    totalApartments: parseInt(row.Apartments || row.apartments || row.appartements || row.Appartements || '20'),
-                    managerName: row.Manager || row.manager || row.ManagerName || row.managerName || "",
-                    managerPhone: (row.Contact || row.contact || row.Phone || row.phone || "").toString(),
+                    address: getRowValue(row, ['adresse', 'address', 'localisation']) || res?.address || i18n.t('errors.unknownAddress'),
+                    floors: parseInt(getRowValue(row, ['etages', 'floors', 'etage', 'floor', 'nb_etages'], '5')) || 5,
+                    totalApartments: parseInt(getRowValue(row, ['appartements', 'apartments', 'units', 'nb_appartements', 'nombre_appartements'], '0')) || 0,
+                    managerName: getRowValue(row, ['gestionnaire', 'manager', 'managername', 'nom_gestionnaire']),
+                    managerPhone: getRowValue(row, ['contact', 'phone', 'telephone', 'tel']),
                     assignedServices: [],
-                    syndicAmount: parseFloat(row.SyndicFees || row.syndic_fees || row.SyndicAmount || row.syndic_amount) || res?.defaultSyndicAmount || 0
+                    syndicAmount: parseFloat(getRowValue(row, ['syndic', 'syndicfees', 'syndic_fees', 'syndicamount', 'syndic_amount', 'frais', 'frais_syndic'], '0')) || res?.defaultSyndicAmount || 0
                 });
             });
 
             if (newBuildingsToImport.length > 0) {
                 bulkAddBuildings(newBuildingsToImport);
                 setModalVisible(false);
+                setIsBulkMode(false);
                 const msg = i18n.t('residences.importSuccess', { count: newBuildingsToImport.length });
                 const detail = duplicates.length > 0 ? ` (${duplicates.length} ${i18n.t('errors.ignoredDuplicates')})` : "";
                 showNotification(msg + detail);
@@ -275,7 +304,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
 
         } catch (e: any) {
             console.error("Bulk Import Error:", e);
-            setNotification({ visible: true, message: `${i18n.t('common.error')}: ${e.message}`, type: 'error' });
+            setNotification({ visible: true, message: `${i18n.t('errors.importError')}: ${e.message}`, type: 'error' });
         }
     };
 
@@ -331,7 +360,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                             <Image source={{ uri: item.image }} style={styles.cardImage} />
                         ) : (
                             <View style={styles.iconPlaceholder}>
-                                <MaterialCommunityIcons name="office-building" size={48} color={Colors.primary} />
+                                <MaterialCommunityIcons name="office-building" size={60} color={Colors.primary} />
                             </View>
                         )}
                     </TouchableOpacity>
@@ -539,6 +568,21 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                             {isEditMode ? i18n.t('buildings.editBuilding') : (isBulkMode ? i18n.t('residences.importExcelFile') : i18n.t('buildings.addBuildingTitle'))}
                         </Text>
 
+                        {!residenceId && !isEditMode && (
+                            <View style={{ marginBottom: 15, alignSelf: 'flex-start' }}>
+                                <Text variant="labelMedium" style={{ marginBottom: 5, color: Colors.textSecondary }}>Sélectionner une résidence :</Text>
+                                <Menu
+                                    visible={targetResMenuVisible}
+                                    onDismiss={() => setTargetResMenuVisible(false)}
+                                    anchor={<Button mode="outlined" onPress={() => setTargetResMenuVisible(true)} icon="home-city">{residences.find(r => r.id === targetResId)?.name || "Sélectionner"}</Button>}
+                                >
+                                    {residences.map(r => (
+                                        <Menu.Item key={r.id} onPress={() => { setTargetResId(r.id); setTargetResMenuVisible(false); }} title={r.name} />
+                                    ))}
+                                </Menu>
+                            </View>
+                        )}
+
                         {!isBulkMode ? (
                             <View>
                                 {newImage ? (
@@ -581,14 +625,31 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                                 </View>
                             </View>
                         ) : (
-                            <View style={{ alignItems: 'center', paddingVertical: 20 }}>
-                                <MaterialCommunityIcons name="file-excel" size={60} color={Colors.success} style={{ marginBottom: 15 }} />
-                                <Text style={{ textAlign: 'center', color: '#666', marginBottom: 20 }}>
-                                    {i18n.t('residences.uploadExcelMessage')} {'\n'}
-                                    <Text style={{ fontWeight: 'bold' }}>{i18n.t('buildings.excelColumns')}</Text>
+                            <View style={{ alignItems: 'center', paddingVertical: 10 }}>
+                                <MaterialCommunityIcons name="file-excel" size={60} color={Colors.success} style={{ marginBottom: 12 }} />
+                                <Text style={{ textAlign: 'center', color: '#1A1A1A', fontWeight: 'bold', fontSize: 16, marginBottom: 5 }}>
+                                    Importer des Immeubles via Excel
+                                </Text>
+                                <Text style={{ textAlign: 'center', color: '#666', fontSize: 13, marginBottom: 15 }}>
+                                    Téléchargez le modèle, remplissez-le et importez-le. Pas besoin d'ID.
+                                </Text>
+                                <Button
+                                    mode="outlined"
+                                    icon="download"
+                                    onPress={() => downloadTemplate('buildings')}
+                                    style={{ width: '100%', marginBottom: 10, borderColor: Colors.success }}
+                                    textColor={Colors.success}
+                                >
+                                    Télécharger le modèle
+                                </Button>
+                                <Text variant="labelSmall" style={{ color: Colors.textSecondary, marginBottom: 15, alignSelf: 'flex-start' }}>
+                                    Colonnes : Nom, Adresse, Etages, Appartements, Gestionnaire, Contact, Syndic
                                 </Text>
                                 <Button mode="contained" icon="upload" onPress={handleBulkImport} style={[styles.modalBtn, { width: '100%' }]}>
                                     {i18n.t('residences.pickExcelFile')}
+                                </Button>
+                                <Button onPress={() => { setIsBulkMode(false); }} textColor="#666" style={{ marginTop: 8 }}>
+                                    {i18n.t('common.cancel')}
                                 </Button>
                             </View>
                         )}
@@ -609,10 +670,15 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                             icon="plus"
                             style={styles.fab}
                             onPress={() => {
+                                if (residences.length === 0) {
+                                    setNotification({ visible: true, message: "Vous devez d'abord créer une résidence.", type: 'error' });
+                                    return;
+                                }
                                 setIsEditMode(false);
                                 setEditingId(null);
                                 resetForm();
-                                const res = residences.find(r => r.id === targetResId);
+                                setTargetResId(residenceId || residences[0]?.id);
+                                const res = residences.find(r => r.id === (residenceId || residences[0]?.id));
                                 if (res?.defaultSyndicAmount) {
                                     setSyndicAmount(res.defaultSyndicAmount.toString());
                                 }
@@ -623,6 +689,13 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                         />
                     )
                 }
+                <DeleteConfirmationDialog
+                    visible={deleteDialogVisible}
+                    onDismiss={() => setDeleteDialogVisible(false)}
+                    onConfirm={handleDeleteFromDialog}
+                    title={i18n.t('buildings.deleteBuilding')}
+                    message={i18n.t('buildings.deleteMessage')}
+                />
                 <CenteredNotification
                     visible={notification.visible}
                     message={notification.message}
@@ -647,7 +720,14 @@ const styles = StyleSheet.create({
     selectedCard: { borderWidth: 2, borderColor: Colors.primary },
     checkboxContainer: { position: 'absolute', top: 10, right: 10, zIndex: 10, backgroundColor: 'white', borderRadius: 20 },
     cardImage: { height: 180, width: '100%', resizeMode: 'cover' },
-    iconPlaceholder: { height: 160, backgroundColor: '#F8F9FA', justifyContent: 'center', alignItems: 'center' },
+    iconPlaceholder: { 
+        height: 180, 
+        backgroundColor: Colors.primary + '08', 
+        justifyContent: 'center', 
+        alignItems: 'center',
+        borderBottomWidth: 1,
+        borderBottomColor: '#F0F0F0'
+    },
     cardContent: { flexDirection: 'row', alignItems: 'center', padding: 16 },
     minimalStats: { flexDirection: 'row', alignItems: 'center', marginTop: 4 },
     statText: { fontSize: 13, color: '#666' },

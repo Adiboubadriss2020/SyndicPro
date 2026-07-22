@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Theme } from '../../constants/Theme';
+import { Theme } from '../../../constants/Theme';
 
 export const SplashScreen = ({ navigation }: any) => {
     useEffect(() => {

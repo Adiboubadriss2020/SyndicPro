@@ -247,6 +247,7 @@ export const Services: Service[] = [
     phone: "+212 611 000000",
     cost: 5000,
     targetId: "res-atl",
+    targetType: "residence",
     isActive: true,
   },
   {
@@ -257,6 +258,7 @@ export const Services: Service[] = [
     phone: "+212 611 111111",
     cost: 3000,
     targetId: "res-mar",
+    targetType: "residence",
     isActive: true,
   },
   {
@@ -267,6 +269,7 @@ export const Services: Service[] = [
     phone: "+212 611 222222",
     cost: 2000,
     targetId: "res-grn",
+    targetType: "residence",
     isActive: true,
   },
 ];
@@ -279,6 +282,7 @@ export const Charges: Charge[] = [
     amount: 1500,
     date: "2026-01-15",
     targetId: "res-atl",
+    targetType: "residence",
     description: "Consommation Janvier",
   },
 ];
@@ -289,6 +293,7 @@ export const Incidents: Incident[] = [
     description: "Fuite d'eau garage",
     category: "Plumbing",
     targetId: "bld-atl-a",
+    targetType: "building",
     status: "Resolved",
     priority: "Medium",
     reportedDate: "2026-01-10",

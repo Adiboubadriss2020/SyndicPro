@@ -15,8 +15,8 @@ export interface ChatResponse {
     action?: ChatAction;
 }
 
-const GPT_API_KEY = "YOUR_API_KEY_HERE";
-const client = new GptClient("https://api.openai.com", GPT_API_KEY, "gpt-5-nano-2025-08-07");
+const GPT_API_KEY = "ADD_API_KEY_HERE";
+const client = new GptClient("https://api.openai.com", GPT_API_KEY, "gpt-4o");
 
 export interface MonthlyStats {
     monthName: string;

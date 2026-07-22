@@ -345,6 +345,84 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
     setNotification({ visible: true, message: msg, type });
   };
 
+  const handlePrintApartmentPDF = async (apt: Apartment) => {
+    try {
+      const aptPayments = payments.filter(p => p.apartmentId === apt.id);
+      const unpaidPayments = aptPayments.filter(p => p.status !== 'Paid');
+      const bld = buildings.find(b => b.id === apt.buildingId);
+      const res = residences.find(r => r.id === bld?.residenceId);
+      const invoicesToGenerate: Array<{
+        tenantName: string; unitNumber: string; amount: number; period: string;
+        residenceName: string; buildingName: string;
+        syndicAmount?: number; rentAmount?: number; isPaid: boolean;
+      }> = [];
+
+      const makeEntry = (amount: number, period: string, isPaid: boolean) => ({
+        tenantName: apt.tenantName || 'Unité vacante',
+        unitNumber: apt.unitNumber,
+        amount,
+        period,
+        residenceName: res?.name || 'Résidence',
+        buildingName: bld?.name || 'Immeuble',
+        syndicAmount: apt.hasSplitFees ? apt.syndicFees : amount,
+        rentAmount: apt.hasSplitFees ? apt.rentFees : 0,
+        isPaid,
+      });
+
+      if (unpaidPayments.length > 0) {
+        // All unpaid periods → FACTURE / NON PAYÉ
+        unpaidPayments.forEach(p => {
+          const total = apt.hasSplitFees ? (apt.syndicFees + apt.rentFees) : p.amount;
+          invoicesToGenerate.push(makeEntry(total, p.period, false));
+        });
+      } else {
+        // All paid → only current month/year → REÇU / PAYÉ
+        const now = new Date();
+        const currentMonthFR = now.toLocaleString('fr-FR', { month: 'long' }).toLowerCase();
+        const currentYear = now.getFullYear().toString();
+        const currentPaid = aptPayments.find(p =>
+          p.status === 'Paid' && (
+            (p.period.toLowerCase().includes(currentMonthFR) && p.period.includes(currentYear)) ||
+            p.period.trim() === currentYear
+          )
+        ) || aptPayments.filter(p => p.status === 'Paid').slice(-1)[0];
+
+        if (currentPaid) {
+          const total = apt.hasSplitFees ? (apt.syndicFees + apt.rentFees) : currentPaid.amount;
+          invoicesToGenerate.push(makeEntry(total, currentPaid.period, true));
+        } else {
+          // No payments yet — generate a placeholder unpaid for the current period
+          const defaultPeriod = apt.paymentFrequency === 'Yearly'
+            ? currentYear
+            : `${currentMonthFR.charAt(0).toUpperCase() + currentMonthFR.slice(1)} ${currentYear}`;
+          const total = apt.hasSplitFees ? (apt.syndicFees + apt.rentFees) : apt.monthlyFee;
+          invoicesToGenerate.push(makeEntry(total, defaultPeriod, false));
+        }
+      }
+
+      if (invoicesToGenerate.length === 0) {
+        showSnackbar('Aucun document à générer', 'error');
+        return;
+      }
+      showSnackbar(i18n.t('apartments.generatingInvoice'));
+      if (invoicesToGenerate.length === 1) {
+        const inv = invoicesToGenerate[0];
+        await ExportService.generateFactor(
+          inv.tenantName, inv.unitNumber, inv.amount, inv.period,
+          inv.residenceName, inv.buildingName,
+          { syndicAmount: inv.syndicAmount, rentAmount: inv.rentAmount },
+          inv.isPaid
+        );
+      } else {
+        await ExportService.generateBulkFactors(invoicesToGenerate);
+      }
+      showSnackbar(i18n.t('apartments.invoiceGenerated'));
+    } catch (err: any) {
+      console.error('PDF gen error:', err);
+      showSnackbar(`Erreur: ${err.message}`, 'error');
+    }
+  };
+
   const handleDownload = () => {
     setExportModalVisible(true);
   };
@@ -645,6 +723,46 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                               Etage {apt.floor}
                             </Text>
                           )}
+                          <TouchableOpacity
+                            onPress={(e) => { e.stopPropagation?.(); handlePrintApartmentPDF(apt); }}
+                            style={{
+                              marginTop: 6,
+                              alignSelf: isMobile ? 'center' : 'flex-end',
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 4,
+                              backgroundColor: payments.filter(p => p.apartmentId === apt.id).some(p => p.status !== 'Paid')
+                                ? Colors.error + '15'
+                                : Colors.success + '15',
+                              paddingHorizontal: 8,
+                              paddingVertical: 4,
+                              borderRadius: 8,
+                            }}
+                          >
+                            <MaterialCommunityIcons
+                              name="file-pdf-box"
+                              size={16}
+                              color={
+                                payments.filter(p => p.apartmentId === apt.id).some(p => p.status !== 'Paid')
+                                  ? Colors.error
+                                  : Colors.success
+                              }
+                            />
+                            <Text
+                              variant="labelSmall"
+                              style={{
+                                color: payments.filter(p => p.apartmentId === apt.id).some(p => p.status !== 'Paid')
+                                  ? Colors.error
+                                  : Colors.success,
+                                fontWeight: 'bold',
+                                fontSize: 9,
+                              }}
+                            >
+                              {payments.filter(p => p.apartmentId === apt.id).some(p => p.status !== 'Paid')
+                                ? 'Facture'
+                                : 'Reçu'}
+                            </Text>
+                          </TouchableOpacity>
                         </Card.Content>
                       </Card>
                     );
@@ -1335,15 +1453,16 @@ const styles = StyleSheet.create({
     elevation: 1,
     width: '100%'
   },
-  aptGrid: { width: '100%' },
-  mobileAptGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' },
+  aptGrid: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'flex-start' },
+  mobileAptGrid: {},
   aptCard: {
     backgroundColor: "white",
     borderRadius: 16,
-    marginBottom: 12,
-    elevation: 1,
+    marginBottom: 0,
+    elevation: 2,
+    width: Platform.OS === 'web' ? '31.5%' : '47.5%',
   },
-  mobileAptCard: { width: '48%', marginBottom: 10 },
+  mobileAptCard: { width: '47.5%' },
   lateAptCard: { backgroundColor: "#FFF5F5", borderWidth: 2, borderColor: Colors.error },
   aptContent: { padding: 15 },
   mobileAptContent: { padding: 10, alignItems: 'center' },

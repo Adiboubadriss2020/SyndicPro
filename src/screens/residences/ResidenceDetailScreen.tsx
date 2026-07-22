@@ -383,7 +383,11 @@ export const ResidenceDetailScreen = ({ route, navigation }: any) => {
                                 {residenceBuildings.map(building => (
                                     <Card key={building.id} style={styles.buildingCard} onPress={() => navigation.navigate('BuildingDetail', { buildingId: building.id })}>
                                         <Card.Content style={styles.buildingContent}>
-                                            <Avatar.Icon size={40} icon="office-building" style={{ backgroundColor: Colors.primary + '20' }} color={Colors.primary} />
+                                            {building.image ? (
+                                                <Avatar.Image size={40} source={{ uri: building.image }} style={{ backgroundColor: 'transparent' }} />
+                                            ) : (
+                                                <Avatar.Icon size={40} icon="office-building" style={{ backgroundColor: Colors.primary + '20' }} color={Colors.primary} />
+                                            )}
                                             <View style={{ flex: 1, marginLeft: 15 }}>
                                                 <Text variant="titleMedium" style={{ fontWeight: 'bold' }}>{building.name}</Text>
                                                 <Text variant="bodySmall" style={{ color: Colors.textSecondary }}>{residence.address}</Text>

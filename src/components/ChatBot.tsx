@@ -90,8 +90,8 @@ export const ChatBot = () => {
 
                     if (scope === 'APARTMENT') {
                         const apt = dataContext.apartments.find(a =>
-                            a.unitNumber.includes(identifier) ||
-                            a.tenantName.toLowerCase().includes(identifier.toLowerCase())
+                            (a.unitNumber && a.unitNumber.includes(identifier)) ||
+                            (a.tenantName && a.tenantName.toLowerCase().includes(identifier.toLowerCase()))
                         );
 
                         if (!apt) {
@@ -117,7 +117,9 @@ export const ChatBot = () => {
                             payment.amount,
                             payment.period,
                             residence?.name,
-                            building?.name
+                            building?.name,
+                            undefined,
+                            payment.status === 'Paid'
                         );
                         return `Facture pour l'appartement ${apt.unitNumber} (${period}) générée.`;
 
@@ -188,7 +190,8 @@ export const ChatBot = () => {
                                 amount: p.amount,
                                 period: p.period,
                                 residenceName: res?.name,
-                                buildingName: bld?.name
+                                buildingName: bld?.name,
+                                isPaid: true
                             };
                         });
 
@@ -216,7 +219,8 @@ export const ChatBot = () => {
                                 amount: p.amount,
                                 period: p.period,
                                 residenceName: res?.name || "Inconnu",
-                                buildingName: bld?.name || ""
+                                buildingName: bld?.name || "",
+                                isPaid: true
                             };
                         });
 

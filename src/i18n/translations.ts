@@ -94,7 +94,7 @@ export const fr = {
     // Delete confirmation
     deleteTitle: "Supprimer la résidence ?",
     deleteMessage:
-      "Cette action ne peut pas être annulée. Tous les immeubles et données associés seront définitivement supprimés.",
+      "⚠️ Cette action est irréversible.\n\nEn supprimant cette résidence, vous supprimez définitivement :\n• Tous ses immeubles\n• Tous les appartements\n• Tous les paiements associés",
     bulkDeleteConfirm: "Êtes-vous sûr de vouloir supprimer",
     bulkDeleteConfirmSuffix: "résidence(s) ?",
     buildingConfig: "Configuration des Immeubles",
@@ -157,9 +157,11 @@ export const fr = {
   // Financial
   financial: {
     title: "Finances",
-    revenue: "Revenus",
-    expenses: "Dépenses",
-    netProfit: "Bénéfice net",
+    revenue: "Total Recettes",
+    expenses: "Total Dépenses",
+    initialCapital: "Capital Initial",
+    startingBalance: "Solde de départ",
+    netProfit: "Solde Net",
     collectionRate: "Taux de recouvrement",
     payments: "Paiements",
     charges: "Charges",
@@ -227,6 +229,7 @@ export const fr = {
     fieldRequired: "Le champ \"%{field}\" est obligatoire.",
     feesExceedSyndic: "Les frais ne peuvent pas dépasser les frais de syndic.",
     invalidContractDates: "La date de début doit être antérieure à la date de fin.",
+    generic: "Une erreur est survenue. Veuillez réessayer.",
   },
 
   // Buildings
@@ -242,6 +245,7 @@ export const fr = {
     actions: "Actions",
     editBuilding: "Modifier l'immeuble",
     deleteBuilding: "Supprimer l'immeuble",
+    deleteMessage: "Cette action ne peut pas être annulée. Tous les appartements et paiements de cet immeuble seront définitivement supprimés.",
     buildingUpdated: "Immeuble mis à jour avec succès !",
     residenceLabel: "Résidence",
     unitsTitle: "Appartements",
@@ -269,6 +273,7 @@ export const fr = {
     addUnitTitle: "Ajouter un appartement",
     unitNumberTitle: "Numéro d'unité",
     unitNumberLabel: "Numéro d'appartement",
+    officeNumberLabel: "Numéro de bureau",
     usingBuildingDefault: "Utilise le montant par défaut du bâtiment",
     customFee: "Montant personnalisé",
     tenant: "Locataire",
@@ -301,10 +306,10 @@ export const fr = {
       "Le statut est automatiquement déterminé selon la présence d'un locataire",
     deleteConfirmTitle: "Supprimer l'appartement",
     deleteConfirmMessage:
-      "Cette action ne peut pas être annulée. Cet appartement sera définitivement supprimé.",
+      "Cette action ne peut pas être annulée. Cet appartement ainsi que tous ses paiements seront définitivement supprimés.",
     bulkDeleteTitle: "Supprimer les appartements",
     bulkDeleteMessage:
-      "Cette action ne peut pas être annulée. Ces appartements seront définitivement supprimés.",
+      "Cette action ne peut pas être annulée. Ces appartements ainsi que tous leurs paiements seront définitivement supprimés.",
     deletedSuccessfully: "supprimé avec succès!",
     paymentFrequency: "Fréquence de paiement",
     monthlyPayment: "Paiement mensuel",
@@ -350,6 +355,12 @@ export const fr = {
     contractFile: "Fichier du contrat",
     contractNearEnd: "Fin de contrat proche",
     contractExpired: "Contrat Expiré",
+    unitType: "Type d'unité",
+    unitTypeAppartement: "Appartement",
+    unitTypeBureau: "Bureau",
+    filterAll: "Tous",
+    filterAppartements: "Appartements",
+    filterBureaux: "Bureaux",
   },
 
   // Data Management
@@ -424,6 +435,7 @@ export const fr = {
     notificationsHeader: "Notifications",
     securityHeader: "Security",
     configuration: "Configuration",
+    allowPDFForLate: "Autoriser les reçus pour les retards",
   },
 
   // Notifications
@@ -551,7 +563,7 @@ export const en = {
     // Delete confirmation
     deleteTitle: "Delete Residence?",
     deleteMessage:
-      "This action cannot be undone. All associated buildings and data will be permanently removed.",
+      "⚠️ This action cannot be undone.\n\nDeleting this residence will permanently remove:\n• All its buildings\n• All apartments\n• All associated payments",
     bulkDeleteConfirm: "Are you sure you want to delete",
     bulkDeleteConfirmSuffix: "residence(s)?",
   },
@@ -610,9 +622,11 @@ export const en = {
   // Financial
   financial: {
     title: "Financial",
-    revenue: "Revenue",
-    expenses: "Expenses",
-    netProfit: "Net Profit",
+    revenue: "Total Revenue",
+    expenses: "Total Expenses",
+    initialCapital: "Initial Capital",
+    startingBalance: "Starting Balance",
+    netProfit: "Net Balance",
     collectionRate: "Collection Rate",
     payments: "Payments",
     charges: "Charges",
@@ -680,6 +694,7 @@ export const en = {
     fieldRequired: "The field \"%{field}\" is required.",
     feesExceedSyndic: "Other fees cannot exceed Syndic fees.",
     invalidContractDates: "Start date must be before end date.",
+    generic: "An error occurred. Please try again.",
   },
 
   // Buildings
@@ -695,6 +710,7 @@ export const en = {
     actions: "Actions",
     editBuilding: "Edit Building",
     deleteBuilding: "Delete Building",
+    deleteMessage: "This action cannot be undone. All associated apartments and payments will be permanently removed.",
     buildingUpdated: "Building updated successfully!",
     residenceLabel: "Residence",
     unitsTitle: "Apartments",
@@ -722,6 +738,7 @@ export const en = {
     addUnitTitle: "Add Apartment",
     unitNumberTitle: "Unit Number",
     unitNumberLabel: "Apartment Number",
+    officeNumberLabel: "Office Number",
     usingBuildingDefault: "Using building default amount",
     customFee: "Custom amount",
     tenant: "Tenant",
@@ -752,10 +769,10 @@ export const en = {
     statusHelper: "Status is automatically determined by tenant presence",
     deleteConfirmTitle: "Delete Apartment",
     deleteConfirmMessage:
-      "This action cannot be undone. This apartment will be permanently deleted.",
+      "This action cannot be undone. This apartment and all its payments will be permanently deleted.",
     bulkDeleteTitle: "Delete Apartments",
     bulkDeleteMessage:
-      "This action cannot be undone. These apartments will be permanently deleted.",
+      "This action cannot be undone. These apartments and all their payments will be permanently deleted.",
     deletedSuccessfully: "deleted successfully!",
     paymentFrequency: "Payment Frequency",
     monthlyPayment: "Monthly Payment",
@@ -800,6 +817,12 @@ export const en = {
     contractFile: "Contract File",
     contractNearEnd: "Contract Near End",
     contractExpired: "Contract Expired",
+    unitType: "Unit Type",
+    unitTypeAppartement: "Apartment",
+    unitTypeBureau: "Office",
+    filterAll: "All",
+    filterAppartements: "Apartments",
+    filterBureaux: "Offices",
   },
 
   // Data Management
@@ -872,6 +895,7 @@ export const en = {
     notificationsHeader: "Notifications",
     securityHeader: "Security",
     configuration: "Configuration",
+    allowPDFForLate: "Allow receipts for late payments",
   },
 
   // Notifications
@@ -996,7 +1020,7 @@ export const ma = {
     // Delete confirmation
     deleteTitle: "مسح الإقامة؟",
     deleteMessage:
-      "هادشي ماغايتراجعش. كاع العمارات والمعلومات غايتمشاو.",
+      "⚠️ هادشي ماغايتراجعش.\n\nإلا مسحتي هاد الإقامة، غايتمشاو بصفة دائمة:\n• كاع العمارات ديالها\n• كاع الشقق\n• كاع الخلاصات المرتبطة",
     bulkDeleteConfirm: "واش متأكد باغي تمسح",
     bulkDeleteConfirmSuffix: "إقامات؟",
     buildingConfig: "تعديل العمارات",
@@ -1142,6 +1166,7 @@ export const ma = {
     actions: "الإجراءات",
     editBuilding: "عدل العمارة",
     deleteBuilding: "مسح العمارة",
+    deleteMessage: "هادشي ماغايتراجعش. هاد العمارة غاتمسح نهائيا هي وكاع الشقق والخلاصات اللي فيها.",
     buildingUpdated: "العمارة تحدثات بنجاح!",
     residenceLabel: "الإقامة",
     unitsTitle: "الشقق",
@@ -1167,6 +1192,7 @@ export const ma = {
     searchPlaceholder: "قلب على شقة...",
     addUnitTitle: "زيد شقة",
     unitNumberLabel: "رقم الشقة",
+    officeNumberLabel: "رقم المكتب",
     tenant: "الكراي",
     contact: "الهاتف",
     fee: "الواجبات",
@@ -1197,7 +1223,7 @@ export const ma = {
       "الحالة كتحدد بوحدها على حساب واش كاين كراي",
     deleteConfirmTitle: "مسح الشقة",
     deleteConfirmMessage:
-      "هادشي ماغايتراجعش. هاد الشقة غاتمسح نهائيا.",
+      "هادشي ماغايتراجعش. هاد الشقة غاتمسح نهائيا هي وكاع الخلاصات ديالها.",
     bulkDeleteTitle: "مسح الشقق",
     bulkDeleteMessage:
       "هادشي ماغايتراجعش. هاد الشقق غيتمسحوا نهائيا.",
@@ -1245,6 +1271,12 @@ export const ma = {
     contractFile: "ملف العقد",
     contractNearEnd: "العقد قريب يسالي",
     contractExpired: "العقد سالا",
+    unitType: "نوع الوحدة",
+    unitTypeAppartement: "شقة",
+    unitTypeBureau: "مكتب",
+    filterAll: "الكل",
+    filterAppartements: "الشقق",
+    filterBureaux: "المكاتب",
   },
 
   // Data Management

@@ -23,6 +23,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeRoute, onNavigate }) => 
         { id: 'Financial', route: 'Financial', icon: 'finance', label: i18n.t('nav.financial') },
         { id: 'Expenses', route: 'Expenses', icon: 'receipt', label: i18n.t('nav.incidents') },
         { id: 'PaymentManagement', route: 'PaymentManagement', icon: 'cash-multiple', label: i18n.t('nav.paymentManagement'), useDirectNav: true },
+        { id: 'WhatsApp', route: 'Settings', params: { screen: 'WhatsAppSettings' }, icon: 'whatsapp', label: 'WhatsApp' },
+        { id: 'Settings', route: 'Settings', icon: 'cog', label: i18n.t('nav.settings') || 'Paramètres' },
     ];
 
     return (
@@ -42,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeRoute, onNavigate }) => 
                     const dashboardScreens = ['DashboardMain', 'NotificationHistory'];
                     const propertiesScreens = ['ResidenceList', 'ResidenceDetail', 'Buildings', 'BuildingDetail', 'Apartments', 'ApartmentDetail', 'Services'];
                     const paymentScreens = ['BuildingPaymentScreen'];
+                    const settingsScreens = ['MainSettings', 'DataManagement', 'ExcelGuide', 'WhatsAppSettings'];
 
                     let isActive = false;
 
@@ -51,6 +54,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeRoute, onNavigate }) => 
                         isActive = propertiesScreens.includes(activeRoute);
                     } else if (item.id === 'PaymentManagement') {
                         isActive = paymentScreens.includes(activeRoute);
+                    } else if (item.id === 'Settings') {
+                        isActive = settingsScreens.includes(activeRoute) || activeRoute === 'Settings';
                     } else {
                         isActive = activeRoute === item.route || activeRoute === item.id;
                     }
@@ -99,9 +104,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeRoute, onNavigate }) => 
                     style={styles.profileBox}
                     onPress={() => onNavigate('Profile')}
                 >
-                    <Avatar.Image
+                    <Avatar.Icon
                         size={36}
-                        source={require('../../assets/profile.jpg')}
+                        icon="account"
                     />
                     <View style={styles.profileInfo}>
                         <Text variant="labelLarge" style={{ fontWeight: 'bold', color: 'white' }}>

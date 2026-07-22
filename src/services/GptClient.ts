@@ -41,7 +41,7 @@ export class GptClient {
         const url = `${this.baseUrl.replace(/\/+$/, '')}/v1/chat/completions`;
 
         const payload = {
-            model: req.model ?? this.defaultModel ?? 'gpt-5-nano-2025-08-07',
+            model: req.model ?? this.defaultModel ?? 'gpt-4o',
             messages: req.messages,
             max_tokens: req.max_tokens,
             max_completion_tokens: req.max_completion_tokens,

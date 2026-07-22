@@ -127,7 +127,7 @@ export const IncidentsListScreen = ({ route, navigation }: any) => {
         return null;
     }, [activeBldId, activeResId, buildings, residences]);
 
-    const handleAdd = () => {
+    const handleAdd = async () => {
         if (!name.trim()) {
             setNotification({ visible: true, message: i18n.t('errors.fieldRequired', { field: i18n.t('financial.expenseNameLabel') }), type: 'error' });
             return;
@@ -151,28 +151,35 @@ export const IncidentsListScreen = ({ route, navigation }: any) => {
             return;
         }
 
-        if (editingCharge) {
-            updateCharge({
-                ...editingCharge,
-                name: name,
-                amount: amountInt,
-                category: category,
-                date: expenseDate,
-                targetId: targetId
-            });
-            showNotification(i18n.t('financial.expenseRecordedSuccessfully'));
-        } else {
-            addCharge({
-                id: `c-${Date.now()}`,
-                name: name,
-                amount: amountInt,
-                category: category,
-                date: expenseDate,
-                targetId: targetId
-            });
-            showNotification(i18n.t('financial.expenseRecordedSuccessfully'));
+        try {
+            if (editingCharge) {
+                await updateCharge({
+                    ...editingCharge,
+                    name: name,
+                    amount: amountInt,
+                    category: category,
+                    date: expenseDate,
+                    targetId: targetId,
+                    targetType: formBldId ? 'building' : 'residence'
+                });
+                showNotification(i18n.t('financial.expenseRecordedSuccessfully'));
+            } else {
+                await addCharge({
+                    id: `c-${Date.now()}`,
+                    name: name,
+                    amount: amountInt,
+                    category: category,
+                    date: expenseDate,
+                    targetId: targetId,
+                    targetType: formBldId ? 'building' : 'residence'
+                });
+                showNotification(i18n.t('financial.expenseRecordedSuccessfully'));
+            }
+            closeModal();
+        } catch (error: any) {
+            console.error("Error saving expense:", error);
+            setNotification({ visible: true, message: `Erreur: ${error.message}`, type: 'error' });
         }
-        closeModal();
     };
 
     const openModal = (charge?: any) => {
@@ -304,9 +311,9 @@ export const IncidentsListScreen = ({ route, navigation }: any) => {
                         {!isMobile && (
                             <View style={{ position: 'relative', zIndex: 10001 }}>
                                 <TouchableOpacity onPress={() => setShowAdminBox(!showAdminBox)}>
-                                    <Avatar.Image
+                                    <Avatar.Icon
                                         size={40}
-                                        source={require('../../assets/profile.jpg')}
+                                        icon="account"
                                     />
                                 </TouchableOpacity>
                                 {showAdminBox && (
@@ -314,7 +321,7 @@ export const IncidentsListScreen = ({ route, navigation }: any) => {
                                         <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: isMobile ? 20 : 40, width: 220 }]} elevation={5}>
                                             <View style={styles.popoverHeader}>
                                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                                                    <Avatar.Image size={30} source={require('../../assets/profile.jpg')} />
+                                                    <Avatar.Icon size={30} icon="account" />
                                                     <Text variant="bodyMedium" style={{ fontWeight: 'bold' }}>Admin</Text>
                                                 </View>
                                                 <IconButton icon="close" size={18} onPress={() => setShowAdminBox(false)} />

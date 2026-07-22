@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { ScrollView, View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
-import { Text, Card, List, Button, Surface, Divider, Portal, Modal, TextInput, IconButton } from 'react-native-paper';
+import { Text, Card, List, Button, Surface, Divider, Portal, Modal, TextInput, IconButton, Switch } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/Colors';
-import { useData } from '../../context/DataContext';
+import { useData, isPaymentLate } from '../../context/DataContext';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ExportService } from '../../services/ExportService';
@@ -12,7 +12,7 @@ import { useResponsive } from '../../hooks/useResponsive';
 import { CenteredNotification } from '../../components/CenteredNotification';
 
 export const DataManagementScreen = ({ navigation }: any) => {
-    const { buildings, apartments, bulkAddApartments, payments, charges, markPaymentReceived } = useData();
+    const { buildings, apartments, bulkAddApartments, payments, charges, markPaymentReceived, allowPDFForLate, setAllowPDFForLate } = useData();
     const { isMobile } = useResponsive();
     const [notification, setNotification] = useState<{ visible: boolean; message: string; type: 'success' | 'error' }>({
         visible: false,
@@ -53,12 +53,16 @@ export const DataManagementScreen = ({ navigation }: any) => {
         }
     };
 
-    const handleGenerateSingleFactor = async (apt: any) => {
+    const handleGenerateSingleFactor = async (apt: any, isPaid: boolean = true) => {
         await ExportService.generateFactor(
             apt.tenantName || 'Tenant',
             apt.unitNumber,
             apt.monthlyFee,
-            factorMonth
+            factorMonth,
+            undefined,
+            undefined,
+            undefined,
+            isPaid
         );
         showSnackbar(`Facture générée pour ${apt.unitNumber}`);
     };
@@ -91,7 +95,10 @@ export const DataManagementScreen = ({ navigation }: any) => {
                     rooms: 3,
                     paymentFrequency: frequency as any,
                     monthlyFee: frequency === 'Monthly' ? amount : Math.round(amount / 12),
-                    yearlyFee: frequency === 'Yearly' ? amount : amount * 12
+                    yearlyFee: frequency === 'Yearly' ? amount : amount * 12,
+                    hasSplitFees: false,
+                    syndicFees: 0,
+                    rentFees: 0
                 };
             });
 
@@ -187,6 +194,14 @@ export const DataManagementScreen = ({ navigation }: any) => {
                         <IconButton icon="close" onPress={() => setFactorModalVisible(false)} />
                     </View>
 
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 15, paddingHorizontal: 5, justifyContent: 'space-between' }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                            <MaterialCommunityIcons name="file-pdf-box" size={24} color={Colors.primary} style={{ marginRight: 8 }} />
+                            <Text variant="bodyMedium" style={{ fontWeight: 'bold' }}>Autoriser PDF pour les impayés</Text>
+                        </View>
+                        <Switch value={allowPDFForLate} onValueChange={setAllowPDFForLate} color={Colors.primary} />
+                    </View>
+
                     <View style={styles.factorControls}>
                         <TouchableOpacity
                             style={[styles.input, styles.periodBtn]}
@@ -224,6 +239,8 @@ export const DataManagementScreen = ({ navigation }: any) => {
                             .map(apt => {
                                 const payment = payments.find(p => p.apartmentId === apt.id && p.period === factorMonth);
                                 const isPaid = payment?.status === 'Paid';
+                                const isLate = payment ? isPaymentLate(payment) : false;
+                                const canPrint = true;
 
                                 return (
                                     <View key={apt.id} style={styles.tableRow}>
@@ -247,10 +264,10 @@ export const DataManagementScreen = ({ navigation }: any) => {
                                             <IconButton
                                                 icon="printer-outline"
                                                 size={18}
-                                                iconColor={isPaid ? Colors.primary : '#ccc'}
-                                                disabled={!isPaid}
+                                                iconColor={canPrint ? Colors.primary : '#ccc'}
+                                                disabled={!canPrint}
                                                 style={styles.actionBtn}
-                                                onPress={() => handleGenerateSingleFactor(apt)}
+                                                onPress={() => handleGenerateSingleFactor(apt, isPaid)}
                                             />
                                         </View>
                                         <View style={styles.colAction}>
