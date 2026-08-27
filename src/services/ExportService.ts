@@ -108,7 +108,7 @@ export const ExportService = {
                     <style>
                         @page { size: A4; margin: 20mm; }
                         body { font-family: 'Helvetica', sans-serif; }
-                        h1 { color: #1A237E; border-bottom: 2px solid #1A237E; padding-bottom: 10px; margin-bottom: 20px; }
+                        h1 { color: #153D6D; border-bottom: 2px solid #153D6D; padding-bottom: 10px; margin-bottom: 20px; }
                         table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
                         th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
                         th { background-color: #f0f0f0; color: #333; font-weight: bold; }
@@ -140,7 +140,7 @@ export const ExportService = {
         .join("")}
                         </tbody>
                     </table>
-                    <div class="footer">Généré par SyndicPro - ${new Date().toLocaleString('fr-FR')}</div>
+                    <div class="footer">Généré par Syndikna - ${new Date().toLocaleString('fr-FR')}</div>
                 </body>
             </html>
         `;
@@ -178,6 +178,137 @@ export const ExportService = {
     } catch (error) {
       console.error("Error generating PDF:", error);
       alert("Failed to generate PDF");
+    }
+  },
+
+  /** Monthly collection cockpit PDF (from live Firestore-derived snapshot). */
+  async exportMonthlyCollectionReport(snapshot: {
+    periodLabel: string;
+    expectedAmount: number;
+    collectedAmount: number;
+    collectionRate: number;
+    toPayCount: number;
+    lateCount: number;
+    toPayAmount: number;
+    lateAmount: number;
+    monthExpenses: number;
+    openIncidents: number;
+    actionUnits: Array<{
+      unitNumber: string;
+      tenantName?: string;
+      residenceName: string;
+      buildingName: string;
+      status: string;
+      amount: number;
+      dueDate: string;
+    }>;
+    residencesHealth: Array<{
+      name: string;
+      collectionRate: number;
+      lateCount: number;
+      toPayCount: number;
+      lateAmount: number;
+    }>;
+  }) {
+    const money = (n: number) => `${Math.round(n).toLocaleString("fr-FR")} MAD`;
+    const actionRows = snapshot.actionUnits
+      .map(
+        (u) => `<tr>
+          <td>${u.unitNumber}</td>
+          <td>${u.tenantName || "-"}</td>
+          <td>${u.residenceName} / ${u.buildingName}</td>
+          <td>${u.status === "late" ? "En retard" : "À payer"}</td>
+          <td>${u.dueDate || "-"}</td>
+          <td style="text-align:right">${money(u.amount)}</td>
+        </tr>`
+      )
+      .join("");
+
+    const resRows = snapshot.residencesHealth
+      .map(
+        (r) => `<tr>
+          <td>${r.name}</td>
+          <td>${r.collectionRate}%</td>
+          <td>${r.lateCount}</td>
+          <td>${r.toPayCount}</td>
+          <td style="text-align:right">${money(r.lateAmount)}</td>
+        </tr>`
+      )
+      .join("");
+
+    const html = `
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <style>
+            body { font-family: Helvetica, Arial, sans-serif; color: #102027; padding: 24px; }
+            h1 { color: #153D6D; margin-bottom: 4px; }
+            .sub { color: #546E7A; margin-bottom: 20px; }
+            .grid { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+            .kpi { flex: 1; min-width: 120px; border: 1px solid #E0E0E0; border-radius: 10px; padding: 12px; }
+            .kpi b { display: block; font-size: 11px; color: #546E7A; text-transform: uppercase; }
+            .kpi span { font-size: 18px; font-weight: bold; color: #153D6D; }
+            table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 8px; margin-bottom: 22px; }
+            th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+            th { background: #F5F7FA; }
+            h2 { font-size: 14px; color: #153D6D; margin: 18px 0 6px; }
+            .footer { margin-top: 24px; font-size: 10px; color: #90A4AE; border-top: 1px solid #eee; padding-top: 8px; }
+          </style>
+        </head>
+        <body>
+          <h1>Rapport d'encaissement</h1>
+          <div class="sub">${snapshot.periodLabel} · généré le ${new Date().toLocaleString("fr-FR")}</div>
+          <div class="grid">
+            <div class="kpi"><b>Attendu</b><span>${money(snapshot.expectedAmount)}</span></div>
+            <div class="kpi"><b>Encaissé</b><span>${money(snapshot.collectedAmount)}</span></div>
+            <div class="kpi"><b>Taux</b><span>${snapshot.collectionRate}%</span></div>
+            <div class="kpi"><b>À payer</b><span>${snapshot.toPayCount} (${money(snapshot.toPayAmount)})</span></div>
+            <div class="kpi"><b>En retard</b><span>${snapshot.lateCount} (${money(snapshot.lateAmount)})</span></div>
+            <div class="kpi"><b>Dépenses du mois</b><span>${money(snapshot.monthExpenses)}</span></div>
+            <div class="kpi"><b>Incidents ouverts</b><span>${snapshot.openIncidents}</span></div>
+          </div>
+          <h2>Unités prioritaires</h2>
+          <table>
+            <thead><tr><th>Unité</th><th>Locataire</th><th>Résidence / Immeuble</th><th>Statut</th><th>Échéance</th><th>Montant</th></tr></thead>
+            <tbody>${actionRows || `<tr><td colspan="6">Aucune unité en attente</td></tr>`}</tbody>
+          </table>
+          <h2>Santé des résidences</h2>
+          <table>
+            <thead><tr><th>Résidence</th><th>Taux</th><th>Retards</th><th>À payer</th><th>Montant retard</th></tr></thead>
+            <tbody>${resRows || `<tr><td colspan="5">-</td></tr>`}</tbody>
+          </table>
+          <div class="footer">Syndikna - rapport dérivé des données propriétaire (Firestore), sans modification du modèle de données.</div>
+        </body>
+      </html>
+    `;
+
+    try {
+      if (Platform.OS === "web") {
+        const iframe = document.createElement("iframe");
+        iframe.style.position = "fixed";
+        iframe.style.width = "0px";
+        iframe.style.height = "0px";
+        iframe.style.border = "none";
+        document.body.appendChild(iframe);
+        const iframeDoc = iframe.contentWindow?.document;
+        if (iframeDoc) {
+          iframeDoc.open();
+          iframeDoc.write(html);
+          iframeDoc.close();
+          setTimeout(() => {
+            iframe.contentWindow?.print();
+            setTimeout(() => document.body.removeChild(iframe), 1000);
+          }, 400);
+        }
+      } else {
+        const { uri } = await Print.printToFileAsync({ html });
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(uri);
+        }
+      }
+    } catch (error) {
+      console.error("Error generating monthly collection report:", error);
+      alert("Échec de la génération du rapport");
     }
   },
 
@@ -308,7 +439,7 @@ export const ExportService = {
     unitNumber: string,
     amount: number,
     period: string,
-    residenceName: string = "Résidence SyndicPro",
+    residenceName: string = "Résidence Syndikna",
     buildingName: string = "Immeuble Principal",
     details?: { syndicAmount?: number; rentAmount?: number },
     isPaid?: boolean
@@ -349,7 +480,7 @@ export const ExportService = {
     const pagesHtml = invoices.map((inv, index) => {
       const isPaid = inv.isPaid !== false;
       const transactionId = `${isPaid ? 'REC' : 'FAC'}-${Date.now().toString().slice(-6)}-${index + 1}`;
-      const resName = inv.residenceName || "Résidence SyndicPro";
+      const resName = inv.residenceName || "Résidence Syndikna";
       const bldName = inv.buildingName || "Immeuble Principal";
       const stampText = isPaid ? 'VALIDÉ / PAYÉ' : 'NON PAYÉ';
       const stampClass = isPaid ? 'paid' : 'unpaid';
@@ -429,7 +560,7 @@ export const ExportService = {
                             <span class="total-value">${inv.amount.toLocaleString()} MAD</span>
                         </div>
                         <div class="total-row" style="border-top: 1px solid #ddd; padding-top: 10px; margin-top: 10px;">
-                            <span class="total-label" style="color: #1A237E; font-weight: bold;">TOTAL À PAYER:</span>
+                            <span class="total-label" style="color: #153D6D; font-weight: bold;">TOTAL À PAYER:</span>
                             <span class="total-value total-amount">${inv.amount.toLocaleString()} MAD</span>
                         </div>
                     </div>
@@ -457,7 +588,7 @@ export const ExportService = {
                 </svg>
 
                 <div class="footer">
-                    <p>Merci pour votre confiance. Pour toute question, contactez votre gestionnaire SyndicPro.</p>
+                    <p>Merci pour votre confiance. Pour toute question, contactez votre gestionnaire Syndikna.</p>
                     <p>Edité numériquement - Aucune signature manuscrite requise.</p>
                 </div>
             </div>
@@ -498,30 +629,30 @@ export const ExportService = {
 
                         .header { width: 100%; margin-bottom: 40px; overflow: hidden; }
                         .logo-section { float: left; width: 60%; }
-                        .logo-text { font-size: 28px; font-weight: 800; color: #1A237E; letter-spacing: -1px; margin: 0; }
+                        .logo-text { font-size: 28px; font-weight: 800; color: #153D6D; letter-spacing: -1px; margin: 0; }
                         .logo-sub { font-size: 10px; color: #666; text-transform: uppercase; letter-spacing: 2px; margin: 5px 0 0 0; }
 
                         .invoice-meta { float: right; width: 35%; text-align: right; }
-                        .invoice-meta h2 { margin: 0 0 10px 0; color: #1A237E; font-size: 24px; }
+                        .invoice-meta h2 { margin: 0 0 10px 0; color: #153D6D; font-size: 24px; }
                         .meta-item { font-size: 13px; color: #666; margin: 5px 0; }
 
                         .address-section { width: 100%; margin-bottom: 40px; overflow: hidden; clear: both; }
                         .address-box { float: left; width: 45%; margin-right: 10%; }
                         .address-box:last-child { margin-right: 0; }
-                        .address-box h4 { margin-top: 0; margin-bottom: 10px; color: #1A237E; text-transform: uppercase; font-size: 12px; border-bottom: 1px solid #1A237E; padding-bottom: 5px; }
+                        .address-box h4 { margin-top: 0; margin-bottom: 10px; color: #153D6D; text-transform: uppercase; font-size: 12px; border-bottom: 1px solid #153D6D; padding-bottom: 5px; }
                         .address-text { font-size: 14px; color: #444; line-height: 1.4; }
 
                         .table { width: 100%; border-collapse: collapse; margin: 30px 0; border: 1px solid #ddd; }
-                        .table th { background: #1A237E; color: white; padding: 12px; text-align: left; font-size: 13px; text-transform: uppercase; border: none; }
+                        .table th { background: #153D6D; color: white; padding: 12px; text-align: left; font-size: 13px; text-transform: uppercase; border: none; }
                         .table td { padding: 12px; border-bottom: 1px solid #eee; font-size: 14px; border-left: none; border-right: none; }
-                        .table tr:last-child td { border-bottom: 2px solid #1A237E; }
+                        .table tr:last-child td { border-bottom: 2px solid #153D6D; }
 
                         .total-section { width: 100%; margin-top: 30px; text-align: right; clear: both; }
                         .total-box { display: inline-block; width: 250px; background: #f9fbff; padding: 20px; border: 1px solid #ddd; }
                         .total-row { width: 100%; margin-bottom: 10px; overflow: hidden; }
                         .total-label { float: left; color: #666; font-size: 14px; }
                         .total-value { float: right; font-weight: bold; }
-                        .total-amount { font-size: 20px; font-weight: bold; color: #1A237E; }
+                        .total-amount { font-size: 20px; font-weight: bold; color: #153D6D; }
 
                         .status-stamp { position: absolute; top: 280px; right: 50px; transform: rotate(-20deg); font-size: 18px; font-weight: bold; padding: 8px 15px; text-transform: uppercase; background: white; opacity: 0.7; }
                         .status-stamp.paid { border: 4px solid #4CAF50; color: #4CAF50; }
@@ -594,13 +725,13 @@ export const ExportService = {
             }
             
             .header {
-              border-bottom: 4px solid #1A237E;
+              border-bottom: 4px solid #153D6D;
               padding-bottom: 20px;
               margin-bottom: 30px;
             }
             
             .header h1 {
-              color: #1A237E;
+              color: #153D6D;
               margin: 0 0 10px 0;
               font-size: 28px;
               font-weight: 700;
@@ -628,7 +759,7 @@ export const ExportService = {
               padding: 15px;
               background: white;
               border-radius: 6px;
-              border-left: 3px solid #1A237E;
+              border-left: 3px solid #153D6D;
             }
             
             .stat-label {
@@ -653,7 +784,7 @@ export const ExportService = {
             }
             
             .analysis-content h3 {
-              color: #1A237E;
+              color: #153D6D;
               font-size: 16px;
               margin-top: 25px;
               margin-bottom: 12px;
@@ -750,8 +881,8 @@ export const ExportService = {
           </div>
           
           <div class="footer">
-            <p>Ce rapport a été généré automatiquement par SyndicPro avec l'assistance de l'intelligence artificielle.</p>
-            <p>Pour toute question, veuillez contacter votre gestionnaire SyndicPro.</p>
+            <p>Ce rapport a été généré automatiquement par Syndikna avec l'assistance de l'intelligence artificielle.</p>
+            <p>Pour toute question, veuillez contacter votre gestionnaire Syndikna.</p>
           </div>
         </body>
       </html>
@@ -845,15 +976,15 @@ export const ExportService = {
             }
 
             /* COVER PAGE */
-            .cover-title { font-size: 36px; font-weight: 800; color: #1A237E; margin-top: 30%; text-align: center; text-transform: uppercase; letter-spacing: 2px; }
+            .cover-title { font-size: 36px; font-weight: 800; color: #153D6D; margin-top: 30%; text-align: center; text-transform: uppercase; letter-spacing: 2px; }
             .cover-subtitle { font-size: 18px; color: #666; text-align: center; margin-top: 20px; text-transform: uppercase; }
             .cover-date { position: absolute; bottom: 50px; width: 100%; text-align: center; color: #999; left: 0; }
-            .logo-placeholder { width: 100px; height: 100px; background: #1A237E; margin: 0 auto; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 40px; }
+            .logo-placeholder { width: 100px; height: 100px; background: #153D6D; margin: 0 auto; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 40px; }
 
             /* SECTIONS */
-            h1 { color: #1A237E; border-bottom: 2px solid #1A237E; padding-bottom: 10px; margin-top: 0; }
+            h1 { color: #153D6D; border-bottom: 2px solid #153D6D; padding-bottom: 10px; margin-top: 0; }
             h2 { color: #333; margin-top: 30px; font-size: 20px; }
-            h3 { color: #1A237E; font-size: 16px; margin-top: 25px; text-transform: uppercase; }
+            h3 { color: #153D6D; font-size: 16px; margin-top: 25px; text-transform: uppercase; }
             p { line-height: 1.6; text-align: justify; }
 
             /* CHARTS */
@@ -871,7 +1002,7 @@ export const ExportService = {
 
             /* STATS GRID */
             .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
-            .kpi-card { background: white; border: 1px solid #eee; padding: 15px; border-left: 4px solid #1A237E; border-radius: 4px; }
+            .kpi-card { background: white; border: 1px solid #eee; padding: 15px; border-left: 4px solid #153D6D; border-radius: 4px; }
             .kpi-label { font-size: 11px; color: #888; text-transform: uppercase; font-weight: 700; margin-bottom: 5px; }
             .kpi-value { font-size: 24px; font-weight: 800; color: #333; }
 
@@ -888,7 +1019,7 @@ export const ExportService = {
           <!-- PAGE 1: COVER -->
           <div class="page" style="display: flex; flex-direction: column; justify-content: center;">
             <div class="logo-placeholder">S</div>
-            <div class="cover-title">Syndic Intelligence</div>
+            <div class="cover-title">Syndikna Intelligence</div>
             <div class="cover-subtitle">Rapport Stratégique de Portefeuille</div>
             <div style="text-align: center; margin-top: 40px; font-size: 24px; font-weight: 300; color: #444;">${currentStats.monthName} ${currentStats.year}</div>
             <div class="cover-date">Généré le ${reportDate}</div>

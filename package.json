@@ -1,15 +1,20 @@
 {
-  "name": "syndicpro",
+  "name": "syndikna",
   "version": "1.0.0",
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "functions:build": "npm --prefix functions run build",
+    "firebase": "npx --yes firebase-tools@13",
+    "deploy:functions": "echo 'Cloud Functions need Blaze. Use: npm run deploy:rules'",
+    "deploy:rules": "npx --yes firebase-tools@13 deploy --only firestore:rules --project syndicpro-b4816"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",
+    "@lottiefiles/dotlottie-react": "^0.13.5",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-google-signin/google-signin": "^16.1.1",
     "@react-navigation/bottom-tabs": "^7.10.1",
@@ -31,6 +36,8 @@
     "expo-web-browser": "^15.0.10",
     "firebase": "^12.8.0",
     "i18n-js": "^4.5.1",
+    "lottie-react-native": "~7.3.1",
+    "lottie-web": "^5.13.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",

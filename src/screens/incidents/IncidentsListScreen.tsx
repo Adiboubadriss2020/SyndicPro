@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/Colors';
 import { useData } from '../../context/DataContext';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ScreenHeader } from '../../components/layout/ScreenHeader';
 import { ExportService } from '../../services/ExportService';
 import i18n from '../../i18n';
 import { EXPENSE_CATALOG, CatalogItem } from '../../data/ExpenseCatalog';
@@ -288,78 +288,26 @@ export const IncidentsListScreen = ({ route, navigation }: any) => {
     );
     return (
         <View style={styles.container}>
-            <LinearGradient
-                colors={[Colors.primary, Colors.primary + "dd", Colors.primary + "99"]}
-                style={styles.headerBG}
-                locations={[0, 0.6, 1]}
-            />
-            <SafeAreaView style={{ flex: 1 }}>
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => navigation.goBack()} style={{ marginRight: 15 }}>
-                        <MaterialCommunityIcons name="arrow-left" size={24} color="white" />
-                    </TouchableOpacity>
-                    <Text variant="headlineMedium" style={{ fontWeight: 'bold', color: 'white', flex: 1 }} numberOfLines={1}>
-                        {isScoped && targetProperty ? targetProperty.name : i18n.t('financial.expenses')}
-                    </Text>
+            <ScreenHeader
+                title={isScoped && targetProperty ? targetProperty.name : i18n.t('financial.expenses')}
+                onBack={() => navigation.goBack()}
+                right={
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <IconButton
-                            icon="help-circle-outline"
-                            iconColor="white"
-                            onPress={showGuide}
-                        />
-
-                        {!isMobile && (
-                            <View style={{ position: 'relative', zIndex: 10001 }}>
-                                <TouchableOpacity onPress={() => setShowAdminBox(!showAdminBox)}>
-                                    <Avatar.Icon
-                                        size={40}
-                                        icon="account"
-                                    />
-                                </TouchableOpacity>
-                                {showAdminBox && (
-                                    <Portal>
-                                        <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: isMobile ? 20 : 40, width: 220 }]} elevation={5}>
-                                            <View style={styles.popoverHeader}>
-                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                                                    <Avatar.Icon size={30} icon="account" />
-                                                    <Text variant="bodyMedium" style={{ fontWeight: 'bold' }}>Admin</Text>
-                                                </View>
-                                                <IconButton icon="close" size={18} onPress={() => setShowAdminBox(false)} />
-                                            </View>
-                                            <Divider />
-                                            <View style={{ padding: 5 }}>
-                                                <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); navigation.navigate('Profile'); }}>
-                                                    <MaterialCommunityIcons name="account-outline" size={20} color={Colors.textPrimary} />
-                                                    <Text style={styles.popoverLinkText}>Mon Profil</Text>
-                                                </TouchableOpacity>
-                                                <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); navigation.navigate('Settings'); }}>
-                                                    <MaterialCommunityIcons name="cog-outline" size={20} color={Colors.textPrimary} />
-                                                    <Text style={styles.popoverLinkText}>Paramètres</Text>
-                                                </TouchableOpacity>
-                                                <Divider style={{ marginVertical: 5 }} />
-                                                <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); logout(); }}>
-                                                    <MaterialCommunityIcons name="logout" size={20} color={Colors.error} />
-                                                    <Text style={[styles.popoverLinkText, { color: Colors.error }]}>Se déconnecter</Text>
-                                                </TouchableOpacity>
-                                            </View>
-                                        </Surface>
-                                    </Portal>
-                                )}
-                            </View>
-                        )}
-
+                        <IconButton icon="help-circle-outline" iconColor="white" onPress={showGuide} />
                         <IconButton icon="filter-variant" iconColor="white" onPress={() => setSelectorVisible(true)} />
                         <IconButton icon="file-pdf-box" iconColor="white" onPress={() => handleDownload('PDF')} />
                         <IconButton icon="file-excel" iconColor="white" onPress={() => handleDownload('CSV')} />
                     </View>
-                </View>
+                }
+            />
+            <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
 
-                <View style={{ marginBottom: 10, paddingHorizontal: 25, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ marginBottom: 10, marginTop: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <Chip
                         selected={isScoped}
                         onPress={() => (activeResId || activeBldId) ? setIsScoped(!isScoped) : setSelectorVisible(true)}
-                        style={{ backgroundColor: isScoped ? 'white' : 'rgba(255,255,255,0.2)' }}
-                        textStyle={{ color: isScoped ? Colors.primary : 'white' }}
+                        style={{ backgroundColor: isScoped ? Colors.primary + '15' : '#fff' }}
+                        textStyle={{ color: isScoped ? Colors.primary : Colors.textSecondary }}
                         icon={isScoped ? (activeBldId ? "office-building" : "home-city") : "earth"}
                     >
                         {isScoped && targetProperty ? targetProperty.name : i18n.t('common.allSites')}
@@ -669,7 +617,6 @@ export const IncidentsListScreen = ({ route, navigation }: any) => {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F8F9FA' },
-    headerBG: { position: 'absolute', top: 0, left: 0, right: 0, height: 160, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 },
     header: { paddingHorizontal: 25, paddingTop: 10, paddingBottom: 15, flexDirection: 'row', alignItems: 'center' },
     card: { marginBottom: 12, backgroundColor: 'white', borderRadius: 16, elevation: 2 },
     row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

@@ -1,21 +1,34 @@
 import React from 'react';
-import { View, StyleSheet, ScrollView, Platform, TouchableOpacity } from 'react-native';
-import { List, Switch, Divider, Text, Avatar, Button, TextInput, Surface, IconButton, Portal } from 'react-native-paper';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { List, Switch, Divider, Text, Button, TextInput, Surface, IconButton } from 'react-native-paper';
 import { Colors } from '../../constants/Colors';
 import { useLanguage } from '../../context/LanguageContext';
 import i18n from '../../i18n';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useResponsive } from '../../hooks/useResponsive';
 import { CenteredNotification } from '../../components/CenteredNotification';
+import { ScreenHeader } from '../../components/layout/ScreenHeader';
+import { isSellerAdmin, formatQuotaLabel, isWhatsAppOn } from '../../utils/sellerAdmin';
+import { UserAvatar } from '../../components/UserAvatar';
+
+const LANG_CYCLE = ['fr', 'en', 'ma'] as const;
+const LANG_LABELS: Record<string, string> = {
+    fr: 'Français',
+    en: 'English',
+    ma: 'الدارجة',
+};
 
 export const SettingsScreen = ({ navigation }: any) => {
     const { language, changeLanguage } = useLanguage();
     const { user, logout } = useAuth();
-    const { goal, updateGoal, allowPDFForLate, setAllowPDFForLate } = useData();
+    const { goal, updateGoal, allowPDFForLate, setAllowPDFForLate, setAppLanguage, userProfile, residences, buildings, apartments } = useData();
     const { isMobile } = useResponsive();
+    const showWhatsApp = isWhatsAppOn(userProfile, user?.email);
+    const showSellerAdmin = isSellerAdmin(user?.email);
+    const planLine = userProfile
+        ? `Résidences ${residences.length}/${formatQuotaLabel(userProfile.maxResidences)} · Immeubles ${buildings.length}/${formatQuotaLabel(userProfile.maxBuildings)} · Appart. ${apartments.length}/${formatQuotaLabel(userProfile.maxApartments)} · WhatsApp ${showWhatsApp ? "ON" : "OFF"}`
+        : null;
 
     const [goalAmount, setGoalAmount] = React.useState(goal.amount.toString());
     const [isEditingGoal, setIsEditingGoal] = React.useState(false);
@@ -29,32 +42,39 @@ export const SettingsScreen = ({ navigation }: any) => {
         setNotification({ visible: true, message: msg, type });
     };
 
-    const getLanguageLabel = () => {
-        return language === 'fr' ? 'Français' : 'English';
+    const cycleLanguage = async () => {
+        const idx = LANG_CYCLE.indexOf(language as typeof LANG_CYCLE[number]);
+        const next = LANG_CYCLE[(idx + 1) % LANG_CYCLE.length];
+        await changeLanguage(next, user?.uid);
+        await setAppLanguage(next);
+        showNotification(
+            `${LANG_LABELS[next] || next} : Langue par défaut enregistrée pour votre compte`,
+            'success'
+        );
     };
 
-    return (
-        <View style={styles.container}>
-            <LinearGradient
-                colors={Colors.gradients.primary as [string, string, ...string[]]}
-                style={styles.headerBG}
-            />
-            <SafeAreaView style={{ flex: 1 }}>
-                <View style={styles.header}>
-                    <Text variant="headlineMedium" style={{ fontWeight: 'bold', color: 'white' }}>{i18n.t('nav.settings')}</Text>
-                </View>
+    const periodLabel = goal.period === 'monthly' ? i18n.t('financial.monthly') : i18n.t('financial.yearly');
+    const typeLabel = goal.type === 'revenue' ? i18n.t('dashboard.goal.revenue') : i18n.t('dashboard.goal.profitNet');
 
-                {/* Profile Header Card */}
+    return (
+        <View style={styles.container} key={language}>
+            <ScreenHeader title={i18n.t('nav.settings')} />
+            <View style={{ flex: 1 }}>
                 <Surface style={[styles.profileCard, !isMobile && { alignSelf: 'center', width: '90%', maxWidth: 800 }]} elevation={2}>
                     <View style={styles.profileContent}>
-                        <Avatar.Icon size={65} icon="account" />
+                        <UserAvatar size={65} />
                         <View style={{ flex: 1, marginLeft: 15 }}>
                             <Text variant="titleLarge" style={{ fontWeight: 'bold' }}>
-                                {user?.displayName || "Admin User"}
+                                {userProfile?.displayName || user?.displayName || i18n.t('common.admin')}
                             </Text>
                             <Text variant="bodyMedium" style={{ color: Colors.textSecondary }}>
-                                {user?.email || "admin@syndicpro.ma"}
+                                {user?.email || "admin@syndikna.ma"}
                             </Text>
+                            {planLine ? (
+                                <Text variant="bodySmall" style={{ color: Colors.primary, marginTop: 4, fontWeight: '600' }}>
+                                    {planLine}
+                                </Text>
+                            ) : null}
                         </View>
                         <IconButton
                             icon="pencil-outline"
@@ -70,13 +90,14 @@ export const SettingsScreen = ({ navigation }: any) => {
                         <List.Item
                             title={i18n.t('settings.darkMode')}
                             left={() => <List.Icon icon="theme-light-dark" color={Colors.textSecondary} />}
-                            right={() => <View style={styles.comingSoon}><Text style={styles.comingSoonText}>Bientôt</Text></View>}
+                            right={() => <View style={styles.comingSoon}><Text style={styles.comingSoonText}>{i18n.t('common.comingSoon')}</Text></View>}
                         />
                         <List.Item
                             title={i18n.t('settings.language')}
-                            description={getLanguageLabel()}
-                            left={() => <List.Icon icon="translate" color={Colors.textSecondary} />}
-                            right={() => <View style={styles.comingSoon}><Text style={styles.comingSoonText}>Bientôt</Text></View>}
+                            description={LANG_LABELS[language] || language}
+                            left={() => <List.Icon icon="translate" color={Colors.primary} />}
+                            onPress={cycleLanguage}
+                            right={() => <List.Icon icon="chevron-right" color={Colors.primary} />}
                         />
                         <List.Item
                             title={i18n.t('settings.allowPDFForLate')}
@@ -92,17 +113,35 @@ export const SettingsScreen = ({ navigation }: any) => {
                     </List.Section>
                     <Divider />
 
+                    {showWhatsApp && (
                     <List.Section style={styles.section}>
-                        <List.Subheader style={styles.subheader}>Communications</List.Subheader>
+                        <List.Subheader style={styles.subheader}>{i18n.t('settings.communications')}</List.Subheader>
                         <List.Item
-                            title="WhatsApp Gateway"
-                            description="Connectez votre compte pour les envois auto"
+                            title={i18n.t('settings.whatsappGateway')}
+                            description={i18n.t('settings.whatsappGatewayDesc')}
                             left={props => <List.Icon {...props} icon="whatsapp" color="#25D366" />}
                             onPress={() => navigation.navigate('WhatsAppSettings')}
                             right={props => <List.Icon {...props} icon="chevron-right" />}
                         />
                     </List.Section>
+                    )}
+                    {showWhatsApp && <Divider />}
+
+                    {showSellerAdmin && (
+                    <>
+                    <List.Section style={styles.section}>
+                        <List.Subheader style={styles.subheader}>Seller</List.Subheader>
+                        <List.Item
+                            title="Comptes clients"
+                            description="Créer / plafonds / mot de passe / WhatsApp"
+                            left={props => <List.Icon {...props} icon="account-multiple-plus" color={Colors.primary} />}
+                            onPress={() => navigation.navigate('SellerAdmin')}
+                            right={props => <List.Icon {...props} icon="chevron-right" />}
+                        />
+                    </List.Section>
                     <Divider />
+                    </>
+                    )}
 
                     <List.Section style={styles.section}>
                         <List.Subheader style={styles.subheader}>{i18n.t('dataManagement.title')}</List.Subheader>
@@ -113,14 +152,21 @@ export const SettingsScreen = ({ navigation }: any) => {
                             onPress={() => navigation.navigate('DataManagement')}
                             right={props => <List.Icon {...props} icon="chevron-right" />}
                         />
+                        <List.Item
+                            title="Documentation"
+                            description="Guide complet d'utilisation de l'application"
+                            left={props => <List.Icon {...props} icon="book-open-variant" color="#6C63FF" />}
+                            onPress={() => navigation.navigate('Documentation')}
+                            right={props => <List.Icon {...props} icon="chevron-right" />}
+                        />
                     </List.Section>
                     <Divider />
 
                     <List.Section style={styles.section}>
-                        <List.Subheader style={styles.subheader}>Objectifs Financiers</List.Subheader>
+                        <List.Subheader style={styles.subheader}>{i18n.t('settings.financialGoals')}</List.Subheader>
                         <List.Item
-                            title="Objectif de Performance"
-                            description={`${goal.period === 'monthly' ? 'Mensuel' : 'Annuel'} - ${goal.type === 'revenue' ? 'Recettes' : 'Bénéfice Net'}: ${goal.amount} MAD`}
+                            title={i18n.t('dashboard.goal.performance')}
+                            description={`${periodLabel} - ${typeLabel}: ${goal.amount} MAD`}
                             left={() => <List.Icon icon="target" color={Colors.primary} />}
                             onPress={() => setIsEditingGoal(true)}
                             right={() => <List.Icon icon="pencil-outline" />}
@@ -129,11 +175,11 @@ export const SettingsScreen = ({ navigation }: any) => {
                     <Divider />
 
                     <List.Section style={styles.section}>
-                        <List.Subheader style={styles.subheader}>Autres</List.Subheader>
+                        <List.Subheader style={styles.subheader}>{i18n.t('settings.other')}</List.Subheader>
                         <TouchableOpacity onPress={() => { }}>
                             <List.Item
-                                title="Contacter l'administrateur"
-                                description="Appelez notre support technique"
+                                title={i18n.t('settings.contactAdmin')}
+                                description={i18n.t('settings.contactAdminDesc')}
                                 left={() => <List.Icon icon="whatsapp" color="#25D366" />}
                                 right={() => <Text style={{ color: Colors.primary, fontWeight: 'bold', alignSelf: 'center' }}>0642210368</Text>}
                             />
@@ -156,15 +202,15 @@ export const SettingsScreen = ({ navigation }: any) => {
                         <Text style={{ textAlign: 'center', marginTop: 20, color: '#aaa' }}>{i18n.t('settings.version')} 1.2.0</Text>
                     </View>
                 </ScrollView>
-            </SafeAreaView>
+            </View>
 
             {isEditingGoal && (
                 <Surface style={styles.goalOverlay} elevation={5}>
                     <View style={styles.goalModal}>
-                        <Text variant="titleLarge" style={styles.modalTitle}>Paramétrer l'objectif</Text>
+                        <Text variant="titleLarge" style={styles.modalTitle}>{i18n.t('dashboard.goal.configureTitle')}</Text>
 
                         <TextInput
-                            label="Montant de l'objectif (MAD)"
+                            label={i18n.t('dashboard.goal.amountLabel')}
                             value={goalAmount}
                             onChangeText={setGoalAmount}
                             keyboardType="numeric"
@@ -173,44 +219,44 @@ export const SettingsScreen = ({ navigation }: any) => {
                         />
 
                         <View style={styles.chipContainer}>
-                            <Text variant="labelLarge">Période :</Text>
+                            <Text variant="labelLarge">{i18n.t('common.period')} :</Text>
                             <View style={styles.row}>
                                 <Button
                                     mode={goal.period === 'monthly' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, period: 'monthly' })}
                                     style={styles.chip}
-                                >Mensuel</Button>
+                                >{i18n.t('financial.monthly')}</Button>
                                 <Button
                                     mode={goal.period === 'yearly' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, period: 'yearly' })}
                                     style={styles.chip}
-                                >Annuel</Button>
+                                >{i18n.t('financial.yearly')}</Button>
                             </View>
                         </View>
 
                         <View style={styles.chipContainer}>
-                            <Text variant="labelLarge">Basé sur :</Text>
+                            <Text variant="labelLarge">{i18n.t('common.basedOn')} :</Text>
                             <View style={styles.row}>
                                 <Button
                                     mode={goal.type === 'revenue' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, type: 'revenue' })}
                                     style={styles.chip}
-                                >Recettes</Button>
+                                >{i18n.t('dashboard.goal.revenue')}</Button>
                                 <Button
                                     mode={goal.type === 'profit' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, type: 'profit' })}
                                     style={styles.chip}
-                                >Bénéfice</Button>
+                                >{i18n.t('dashboard.goal.profit')}</Button>
                             </View>
                         </View>
 
                         <View style={[styles.row, { justifyContent: 'flex-end', marginTop: 20 }]}>
-                            <Button onPress={() => setIsEditingGoal(false)}>Annuler</Button>
+                            <Button onPress={() => setIsEditingGoal(false)}>{i18n.t('common.cancel')}</Button>
                             <Button mode="contained" onPress={() => {
                                 updateGoal({ ...goal, amount: parseInt(goalAmount) || 0 });
                                 setIsEditingGoal(false);
-                                showNotification("Objectif mis à jour avec succès !");
-                            }}>Enregistrer</Button>
+                                showNotification(i18n.t('dashboard.goal.updated'));
+                            }}>{i18n.t('common.save')}</Button>
                         </View>
                     </View>
                 </Surface>
@@ -227,48 +273,53 @@ export const SettingsScreen = ({ navigation }: any) => {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F8F9FA' },
-    headerBG: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        height: 180,
-        borderBottomLeftRadius: 30,
-        borderBottomRightRadius: 30
-    },
-    header: { paddingHorizontal: 25, paddingTop: 20, paddingBottom: 15 },
     profileCard: {
         marginHorizontal: 20,
-        borderRadius: 20,
-        padding: 15,
-        backgroundColor: 'white',
-        marginTop: 10,
+        marginTop: 12,
         marginBottom: 10,
+        borderRadius: 20,
+        backgroundColor: 'white',
+        padding: 20,
     },
     profileContent: {
         flexDirection: 'row',
         alignItems: 'center',
     },
     section: {
-        paddingHorizontal: 10,
+        backgroundColor: 'white',
+        marginHorizontal: 20,
+        marginTop: 15,
+        borderRadius: 16,
+        overflow: 'hidden',
     },
     subheader: {
         fontWeight: 'bold',
         color: Colors.primary,
-        fontSize: 14,
-        marginTop: 10,
     },
     comingSoon: {
-        backgroundColor: '#eee',
+        backgroundColor: Colors.primary + '15',
         paddingHorizontal: 10,
         paddingVertical: 4,
-        borderRadius: 12,
+        borderRadius: 8,
         alignSelf: 'center',
     },
     comingSoonText: {
         fontSize: 11,
-        color: '#888',
-        fontWeight: '600',
+        fontWeight: 'bold',
+        color: Colors.primary,
+    },
+    logoutWrapper: {
+        marginTop: 30,
+        paddingHorizontal: 20,
+    },
+    webLogoutWrapper: {
+        maxWidth: 400,
+        alignSelf: 'center',
+        width: '100%',
+    },
+    logoutBtn: {
+        borderRadius: 12,
+        paddingVertical: 4,
     },
     goalOverlay: {
         position: 'absolute',
@@ -276,14 +327,15 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.5)',
         justifyContent: 'center',
         alignItems: 'center',
-        zIndex: 1000,
+        zIndex: 100,
+        padding: 20,
     },
     goalModal: {
         backgroundColor: 'white',
-        width: '90%',
-        maxWidth: 400,
+        borderRadius: 24,
         padding: 25,
-        borderRadius: 20,
+        width: '100%',
+        maxWidth: 400,
     },
     modalTitle: {
         fontWeight: 'bold',
@@ -291,27 +343,19 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     modalInput: {
-        marginBottom: 20,
+        marginBottom: 15,
+        backgroundColor: 'white',
     },
     chipContainer: {
         marginBottom: 15,
     },
     row: {
         flexDirection: 'row',
-        alignItems: 'center',
+        gap: 10,
         marginTop: 8,
+        flexWrap: 'wrap',
     },
     chip: {
-        marginRight: 10,
+        borderRadius: 20,
     },
-    logoutWrapper: {
-        padding: 20,
-    },
-    webLogoutWrapper: {
-        alignItems: 'center',
-    },
-    logoutBtn: {
-        width: '100%',
-        maxWidth: 300,
-    }
 });

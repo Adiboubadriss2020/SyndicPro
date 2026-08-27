@@ -12,21 +12,33 @@ async function request<T = unknown>(
     path: string,
     options: RequestInit = {}
 ): Promise<T> {
-    const res = await fetch(`${OPENWA_API_URL}${path}`, {
-        ...options,
-        headers: {
-            "Content-Type": "application/json",
-            "X-API-Key": OPENWA_API_KEY,
-            ...(options.headers ?? {}),
-        },
-    });
-    if (!res.ok) {
-        const body = await res.text().catch(() => res.statusText);
-        throw new Error(`OpenWA [${res.status}] ${path}: ${body}`);
+    try {
+        const res = await fetch(`${OPENWA_API_URL}${path}`, {
+            ...options,
+            headers: {
+                "Content-Type": "application/json",
+                "X-API-Key": OPENWA_API_KEY,
+                ...(options.headers ?? {}),
+            },
+        });
+        if (!res.ok) {
+            const body = await res.text().catch(() => res.statusText);
+            throw new Error(`OpenWA [${res.status}] ${path}: ${body}`);
+        }
+        // 204 No Content → return null
+        if (res.status === 204) return null as T;
+        return res.json() as Promise<T>;
+    } catch (e: any) {
+        // Browser HMR / navigation / antivirus (frame_ant) often abort in-flight fetches
+        if (
+            e?.name === "AbortError" ||
+            e?.code === 20 ||
+            /aborted/i.test(String(e?.message || ""))
+        ) {
+            return null as T;
+        }
+        throw e;
     }
-    // 204 No Content → return null
-    if (res.status === 204) return null as T;
-    return res.json() as Promise<T>;
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -105,8 +117,9 @@ export const WhatsappService = {
     // ─── SESSIONS ─────────────────────────────────────────────────────────────
 
     /** List all sessions */
-    getSessions(): Promise<Session[]> {
-        return request("/sessions");
+    async getSessions(): Promise<Session[]> {
+        const data = await request<Session[]>("/sessions");
+        return Array.isArray(data) ? data : [];
     },
 
     /** Create a new session */
@@ -158,7 +171,7 @@ export const WhatsappService = {
         });
     },
 
-    // ─── MESSAGES – SEND ──────────────────────────────────────────────────────
+    // ─── MESSAGES - SEND ──────────────────────────────────────────────────────
 
     /**
      * Send a plain text message.
@@ -331,11 +344,11 @@ export const WhatsappService = {
         return request(`/sessions/${sessionId}/messages/batch/${batchId}/cancel`, { method: "POST" });
     },
 
-    // ─── MESSAGES – RECEIVE / HISTORY ─────────────────────────────────────────
+    // ─── MESSAGES - RECEIVE / HISTORY ─────────────────────────────────────────
 
     /**
      * Get stored message history from the local DB.
-     * @param chatId optional – filter by a specific chat
+     * @param chatId optional - filter by a specific chat
      */
     getMessages(
         sessionId: string,
@@ -492,7 +505,7 @@ export const WhatsappService = {
 
     // ─── HEALTH ───────────────────────────────────────────────────────────────
 
-    /** Health check – returns true if the gateway is up */
+    /** Health check - returns true if the gateway is up */
     async isHealthy(): Promise<boolean> {
         try {
             await request("/health");

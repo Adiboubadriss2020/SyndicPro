@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { ScrollView, View, StyleSheet, Dimensions, TouchableOpacity, RefreshControl, Pressable, Platform, Switch, Image } from 'react-native';
-import { Text, Card, Avatar, Button, Surface, ActivityIndicator, IconButton, Divider, TextInput, Portal, Badge, Modal, Searchbar } from 'react-native-paper';
+import { Text, Card, Button, Surface, ActivityIndicator, IconButton, Divider, TextInput, Portal, Badge, Modal, Searchbar } from 'react-native-paper';
 import Animated, { useAnimatedStyle, withRepeat, withSequence, withTiming, withDelay, useSharedValue, runOnJS, FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,8 +9,8 @@ import { useData } from '../../context/DataContext';
 import { MetricCard } from '../../components/MetricCard';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import DashboardPieChart from '../../components/charts/DashboardPieChart';
-import { LinearGradient } from 'expo-linear-gradient';
 import i18n from '../../i18n';
+import { ScreenHeader } from '../../components/layout/ScreenHeader';
 import { useNotifications } from '../../hooks/useNotifications';
 import { useResponsive } from '../../hooks/useResponsive';
 import { ResponsiveLayout } from '../../components/layout/ResponsiveLayout';
@@ -23,6 +23,13 @@ import { useAuth } from '../../context/AuthContext';
 import { CenteredNotification } from '../../components/CenteredNotification';
 import { useGuide } from '../../context/GuideContext';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
+import { HeaderActionsMenu } from '../../components/layout/HeaderActionsMenu';
+import { CollectionCockpit } from '../../components/CollectionCockpit';
+import { CapitalInitialModal } from '../../components/CapitalInitialModal';
+import { UserAvatar } from '../../components/UserAvatar';
+import { buildMonthCollectionSnapshot } from '../../utils/dashboardMetrics';
+import type { PaymentStatusFilter } from '../../utils/dashboardMetrics';
+import { paymentManagementParams } from "../../utils/paymentNav";
 
 const { width: defaultWidth } = Dimensions.get('window');
 
@@ -38,13 +45,14 @@ export const DashboardScreen = () => {
         apartments,
         payments,
         charges,
+        incidents,
         goal,
         updateGoal,
         includeRent,
         lastNotificationSeenAt,
         markNotificationsAsSeen,
         initialCapital,
-        updateInitialCapital
+        userProfile,
     } = useData();
 
     const [notification, setNotification] = useState<{ visible: boolean; message: string; type: 'success' | 'error' }>({
@@ -58,7 +66,6 @@ export const DashboardScreen = () => {
     const screenWidth = width;
     const shouldUseWebLayout = width >= 1100;
 
-    const [languageVersion, setLanguageVersion] = useState(0);
     const [refreshing, setRefreshing] = useState(false);
     const [showNotifBox, setShowNotifBox] = useState(false);
     const [showAdminBox, setShowAdminBox] = useState(false);
@@ -79,21 +86,21 @@ export const DashboardScreen = () => {
             // Search Apartments
             apartments.forEach(apt => {
                 if (apt.unitNumber.toLowerCase().includes(query) || (apt.tenantName && apt.tenantName.toLowerCase().includes(query))) {
-                    results.push({ ...apt, type: 'apartment', title: `Appt ${apt.unitNumber}`, subtitle: apt.tenantName || 'Sans résident', icon: 'home-variant' });
+                    results.push({ ...apt, type: 'apartment', title: `${i18n.t('common.apartmentShort')} ${apt.unitNumber}`, subtitle: apt.tenantName || i18n.t('common.noResident'), icon: 'home-variant' });
                 }
             });
 
             // Search Buildings
             buildings.forEach(bld => {
                 if (bld.name.toLowerCase().includes(query)) {
-                    results.push({ ...bld, type: 'building', title: bld.name, subtitle: 'Immeuble', icon: 'office-building', image: bld.image });
+                    results.push({ ...bld, type: 'building', title: bld.name, subtitle: i18n.t('common.building'), icon: 'office-building', image: bld.image });
                 }
             });
 
             // Search Residences
             residences.forEach(res => {
                 if (res.name.toLowerCase().includes(query)) {
-                    results.push({ ...res, type: 'residence', title: res.name, subtitle: 'Résidence', icon: 'home-group', image: res.image });
+                    results.push({ ...res, type: 'residence', title: res.name, subtitle: i18n.t('common.residence'), icon: 'home-group', image: res.image });
                 }
             });
 
@@ -107,25 +114,29 @@ export const DashboardScreen = () => {
     const [visibleNotifCount, setVisibleNotifCount] = useState(6);
     const [loadingMoreNotifs, setLoadingMoreNotifs] = useState(false);
     const { logout } = useAuth();
-    const pulseAnim = useSharedValue(1);
     const latePulseAnim = useSharedValue(1);
 
-    useEffect(() => {
-        if (goal.amount === 0) {
-            pulseAnim.value = withRepeat(
-                withSequence(
-                    withTiming(1.2, { duration: 1000 }),
-                    withTiming(1, { duration: 1000 })
-                ),
-                -1
-            );
-        } else {
-            pulseAnim.value = 1;
-        }
-    }, [goal.amount]);
+    const monthSnapshot = useMemo(
+        () =>
+            buildMonthCollectionSnapshot({
+                residences,
+                buildings,
+                apartments,
+                payments,
+                charges,
+                incidents,
+                includeRent,
+                actionLimit: 12,
+                expiryHorizonDays: 60,
+            }),
+        [residences, buildings, apartments, payments, charges, incidents, includeRent]
+    );
+
+    const currentMonthToPayCount = monthSnapshot.toPayCount;
+    const currentMonthLateCount = monthSnapshot.lateCount;
 
     useEffect(() => {
-        if (financials.latePaymentsCount > 0) {
+        if (currentMonthLateCount > 0) {
             latePulseAnim.value = withRepeat(
                 withSequence(
                     withTiming(1.1, { duration: 800 }),
@@ -136,11 +147,51 @@ export const DashboardScreen = () => {
         } else {
             latePulseAnim.value = 1;
         }
-    }, [financials.latePaymentsCount]);
+    }, [currentMonthLateCount]);
 
-    const animatedIconStyle = useAnimatedStyle(() => ({
-        transform: [{ scale: pulseAnim.value }],
-    }));
+    const openPaymentManagement = (filter: PaymentStatusFilter = "all") => {
+        navigation.navigate("Properties", {
+            screen: "BuildingPaymentScreen",
+            params: paymentManagementParams({ paymentStatusFilter: filter }),
+        });
+    };
+
+    const openPayerInPayments = (apartmentId: string, extra?: { buildingId?: string; status?: "late" | "to_pay"; mode?: "monthly" | "yearly" }) => {
+        navigation.navigate("Properties", {
+            screen: "BuildingPaymentScreen",
+            params: paymentManagementParams({
+                apartmentId,
+                buildingId: extra?.buildingId || null,
+                residenceId: null,
+                paymentStatusFilter: extra?.status || "all",
+                filterMode: extra?.mode || "all",
+            }),
+        });
+    };
+
+    const handleExportMonthReport = async () => {
+        showNotification(i18n.t('dashboard.generatingCollectionReport'));
+        try {
+            await ExportService.exportMonthlyCollectionReport({
+                periodLabel: monthSnapshot.periodLabel,
+                expectedAmount: monthSnapshot.expectedAmount,
+                collectedAmount: monthSnapshot.collectedAmount,
+                collectionRate: monthSnapshot.collectionRate,
+                toPayCount: monthSnapshot.toPayCount,
+                lateCount: monthSnapshot.lateCount,
+                toPayAmount: monthSnapshot.toPayAmount,
+                lateAmount: monthSnapshot.lateAmount,
+                monthExpenses: monthSnapshot.monthExpenses,
+                openIncidents: monthSnapshot.openIncidents,
+                actionUnits: monthSnapshot.actionUnits,
+                residencesHealth: monthSnapshot.residencesHealth,
+            });
+            showNotification(i18n.t('dashboard.reportReady'));
+        } catch (e) {
+            console.error(e);
+            showNotification(i18n.t('dashboard.reportFailed'), "error");
+        }
+    };
 
     const lateAnimatedStyle = useAnimatedStyle(() => ({
         transform: [{ scale: latePulseAnim.value }],
@@ -149,21 +200,9 @@ export const DashboardScreen = () => {
     // Goal editing state
     const [isEditingGoal, setIsEditingGoal] = useState(false);
     const [goalAmount, setGoalAmount] = useState(goal.amount.toString());
-    const [isEditingCapital, setIsEditingCapital] = useState(false);
-    const [capitalValue, setCapitalValue] = useState(initialCapital.toString());
+    const [isCapitalModalVisible, setIsCapitalModalVisible] = useState(false);
     const [hasShownGoalSuccess, setHasShownGoalSuccess] = useState(false);
     const [isGoalSuccessModalVisible, setIsGoalSuccessModalVisible] = useState(false);
-
-    // Update local state when context changes
-    useEffect(() => {
-        setCapitalValue(initialCapital.toString());
-    }, [initialCapital]);
-
-    const handleUpdateCapital = () => {
-        const value = parseFloat(capitalValue) || 0;
-        updateInitialCapital(value);
-        setIsEditingCapital(false);
-    };
     const [isBulkModalVisible, setIsBulkModalVisible] = useState(false);
     const [bulkScope, setBulkScope] = useState<'all' | 'residence' | 'building' | 'search'>('all');
     const [selectedBulkAptIds, setSelectedBulkAptIds] = useState<string[]>([]);
@@ -210,9 +249,21 @@ export const DashboardScreen = () => {
 
     const getGreeting = () => {
         const hour = new Date().getHours();
-        if (hour >= 18 || hour < 5) return "Bonsoir";
-        return "Bonjour";
+        if (hour >= 18 || hour < 5) return i18n.t('common.goodEvening');
+        return i18n.t('common.goodMorning');
     };
+
+    /** Prefer Firestore profile, then Auth displayName, then email local-part */
+    const adminFirstName = (() => {
+        const raw =
+            userProfile?.displayName?.trim() ||
+            user?.displayName?.trim() ||
+            (user?.email ? user.email.split('@')[0] : '') ||
+            '';
+        if (!raw) return i18n.t('common.admin') || 'Admin';
+        const first = raw.split(/\s+/)[0];
+        return first || raw;
+    })();
 
     const showNotification = (msg: string, type: 'success' | 'error' = 'success') => {
         setNotification({ visible: true, message: msg, type });
@@ -225,8 +276,8 @@ export const DashboardScreen = () => {
             const yesterday = new Date();
             yesterday.setDate(today.getDate() - 1);
 
-            if (date.toDateString() === today.toDateString()) return "Aujourd'hui";
-            if (date.toDateString() === yesterday.toDateString()) return "Hier";
+            if (date.toDateString() === today.toDateString()) return i18n.t('notifications.today');
+            if (date.toDateString() === yesterday.toDateString()) return i18n.t('notifications.yesterday');
             return dateStr;
         } catch {
             return dateStr;
@@ -240,7 +291,7 @@ export const DashboardScreen = () => {
             const reportData = [
                 { category: i18n.t('financial.revenue'), amount: financials.totalRevenue, status: i18n.t('financial.paid') },
                 { category: i18n.t('financial.expenses'), amount: financials.totalExpenses, status: i18n.t('financial.expenses') },
-                { category: i18n.t('financial.netProfit'), amount: financials.netProfit, status: financials.netProfit >= 0 ? "Positif" : "Négatif" }
+                { category: i18n.t('financial.netProfit'), amount: financials.netProfit, status: financials.netProfit >= 0 ? i18n.t('common.positive') : i18n.t('common.negative') }
             ];
 
             const columns = ['category', 'amount', 'status'];
@@ -253,7 +304,7 @@ export const DashboardScreen = () => {
             showNotification(i18n.t('dashboard.portfolioReportDownloaded'));
         } catch (error) {
             console.error("PDF Export failed:", error);
-            showNotification("Erreur lors de la génération du PDF", 'error');
+            showNotification(i18n.t('dashboard.pdfError'), 'error');
         }
     };
 
@@ -289,7 +340,7 @@ export const DashboardScreen = () => {
 
     const handleGenerateBulkReceipts = async () => {
         if (filteredAptsForBulk.length === 0) {
-            showNotification("Veuillez sélectionner au moins un appartement", 'error');
+            showNotification(i18n.t('dashboard.selectAtLeastOneUnit'), 'error');
             return;
         }
         setIsBulkModalVisible(false);
@@ -327,7 +378,7 @@ export const DashboardScreen = () => {
             }).filter(inv => inv.amount > 0) as any;
 
             if (invoices.length === 0) {
-                showNotification("Aucun reçu à générer pour cette sélection", 'error');
+                showNotification(i18n.t('dashboard.noReceiptsToGenerate'), 'error');
                 return;
             }
 
@@ -335,7 +386,7 @@ export const DashboardScreen = () => {
             showNotification(i18n.t('dataManagement.bulkModalSuccess'));
         } catch (error) {
             console.error("Bulk Receipt generation failed:", error);
-            showNotification("Erreur lors de la génération des reçus", 'error');
+            showNotification(i18n.t('dashboard.receiptsError'), 'error');
         }
     };
 
@@ -350,8 +401,15 @@ export const DashboardScreen = () => {
 
     const chartWidth = isMobile ? screenWidth - 100 : Math.min(screenWidth * 0.35, 450);
 
-    // Goal Calculation Logic
+    // Goal: for monthly revenue, use cockpit encaissé (expected-period alignment)
     const goalMetrics = useMemo(() => {
+        if (goal.period === "monthly" && goal.type === "revenue") {
+            const actualValue = monthSnapshot.collectedAmount;
+            const percentage = goal.amount > 0 ? Math.round((actualValue / goal.amount) * 100) : 0;
+            const progress = goal.amount > 0 ? Math.max(0, Math.min(actualValue / goal.amount, 1.2)) : 0;
+            return { actualValue, progress, percentage };
+        }
+
         const now = new Date();
         const currentYear = now.getFullYear();
         const currentMonth = now.getMonth();
@@ -391,7 +449,7 @@ export const DashboardScreen = () => {
         const progress = goal.amount > 0 ? Math.max(0, Math.min(actualValue / goal.amount, 1.2)) : 0;
 
         return { actualValue, progress, percentage };
-    }, [payments, charges, goal, includeRent, apartments]);
+    }, [payments, charges, goal, includeRent, apartments, monthSnapshot.collectedAmount]);
 
     // Monitor Goal Success
     useEffect(() => {
@@ -411,54 +469,109 @@ export const DashboardScreen = () => {
 
     return (
         <View style={styles.container}>
-            <LinearGradient
-                colors={Colors.gradients.primary as [string, string, ...string[]]}
-                style={[styles.headerBackground, !isMobile && { height: 120 }]}
-            />
+            <ScreenHeader
+                title={`${getGreeting()}, ${adminFirstName}`}
+                subtitle={i18n.t('dashboard.overview')}
+                style={!isMobile ? { paddingHorizontal: 24 } : undefined}
+                titleStyle={{ fontSize: isMobile ? 18 : 20, lineHeight: isMobile ? 22 : 24 }}
+                subtitleStyle={{ fontSize: 12, lineHeight: 16 }}
+                right={
+                    <View style={{ flexDirection: 'row', alignItems: 'center', zIndex: 100000 }}>
+                        {(showNotifBox || showAdminBox) && (
+                            <Portal>
+                                <Pressable
+                                    style={{
+                                        position: 'absolute',
+                                        top: 0,
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 0,
+                                        zIndex: 90000,
+                                        backgroundColor: 'transparent'
+                                    } as any}
+                                    onPress={() => {
+                                        setShowNotifBox(false);
+                                        setShowAdminBox(false);
+                                    }}
+                                />
+                            </Portal>
+                        )}
 
-            <SafeAreaView style={{ flex: 1, zIndex: 1000 }}>
-                {!isMobile && <View style={{ height: 20 }} />}
-                <View style={[styles.header, { zIndex: 10000, position: 'relative' }, !isMobile && { paddingHorizontal: 40, marginBottom: 10 }]}>
-                    <View>
-                        <Text variant="headlineSmall" style={styles.greeting}>
-                            {getGreeting()}, {user?.displayName?.split(' ')[0] || i18n.t('common.syndic')}
-                        </Text>
-                        <Text variant="bodyMedium" style={styles.subtitle}>{i18n.t('dashboard.overview')}</Text>
-                    </View>
-
-                    {!isMobile && (
-                        <View style={styles.headerRightCompact}>
-                            <Searchbar
-                                placeholder={i18n.t('common.searchPlaceholder')}
-                                onChangeText={setSearchQuery}
-                                value={searchQuery}
-                                style={styles.headerSearch}
-                                inputStyle={{ fontSize: 13, minHeight: 0, color: 'white' }}
-                                iconColor="white"
-                                placeholderTextColor="rgba(255,255,255,0.6)"
-                                clearIcon={() => <MaterialCommunityIcons name="close" size={16} color="white" />}
+                        {/* Mobile: one menu button keeps header clean */}
+                        {isMobile ? (
+                            <HeaderActionsMenu
+                                badgeCount={unreadNotificationsCount}
+                                includeLanguage
+                                items={[
+                                    {
+                                        id: 'help',
+                                        icon: 'help-circle-outline',
+                                        label: i18n.t('common.help'),
+                                        onPress: showGuide,
+                                    },
+                                    {
+                                        id: 'notifs',
+                                        icon: 'bell-outline',
+                                        label: i18n.t('dashboard.notificationsAndFeed'),
+                                        badge: unreadNotificationsCount,
+                                        onPress: () => {
+                                            if (!showNotifBox) markNotificationsAsSeen();
+                                            setShowNotifBox(true);
+                                            setShowAdminBox(false);
+                                        },
+                                    },
+                                    {
+                                        id: 'capital',
+                                        icon: 'wallet-outline',
+                                        label: i18n.t('financial.initialCapital'),
+                                        onPress: () => setIsCapitalModalVisible(true),
+                                    },
+                                    {
+                                        id: 'profile',
+                                        icon: 'account-outline',
+                                        label: i18n.t('common.myProfile'),
+                                        onPress: () => handleNavigate('Profile'),
+                                    },
+                                    {
+                                        id: 'settings',
+                                        icon: 'cog-outline',
+                                        label: i18n.t('nav.settings'),
+                                        onPress: () => handleNavigate('Settings'),
+                                    },
+                                    {
+                                        id: 'logout',
+                                        icon: 'logout',
+                                        label: i18n.t('settings.logOut'),
+                                        onPress: () => logout(),
+                                        danger: true,
+                                    },
+                                ]}
                             />
-                            {searchResults.length > 0 && (
-                                <Portal>
-                                    <Animated.View
-                                        entering={FadeInDown.springify().damping(15)}
-                                        exiting={FadeOutUp.duration(200)}
-                                        style={{
-                                            position: 'absolute',
-                                            top: 75,
-                                            left: screenWidth * 0.35,
-                                            zIndex: 1000005, // High z-index to ensure it's on top
-                                            width: 400
-                                        }}
-                                    >
-                                        <Surface style={[styles.searchResultsBox, { position: 'relative', top: 0, left: 0, width: '100%' }]}>
-                                            <ScrollView style={{ maxHeight: 400 }}>
-                                                {searchResults.map((item, index) => (
+                        ) : (
+                            <View style={styles.headerRightDesktop}>
+                                <View style={styles.headerSearchWrap}>
+                                    <Searchbar
+                                        placeholder={i18n.t('common.searchPlaceholder')}
+                                        onChangeText={setSearchQuery}
+                                        value={searchQuery}
+                                        style={styles.headerSearch}
+                                        inputStyle={styles.headerSearchInput}
+                                        iconColor="white"
+                                        placeholderTextColor="rgba(255,255,255,0.65)"
+                                        clearIcon={() => (
+                                            <MaterialCommunityIcons name="close" size={16} color="white" />
+                                        )}
+                                    />
+                                    {searchResults.length > 0 && (
+                                        <Surface style={styles.searchResultsBox} elevation={4}>
+                                            <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled">
+                                                {searchResults.map((item) => (
                                                     <TouchableOpacity
                                                         key={`${item.type}-${item.id}`}
                                                         style={styles.searchResultItem}
                                                         onPress={() => {
                                                             setSearchQuery('');
+                                                            setSearchResults([]);
                                                             if (item.type === 'apartment') {
                                                                 navigation.navigate('Properties', {
                                                                     screen: 'ApartmentDetail',
@@ -484,239 +597,227 @@ export const DashboardScreen = () => {
                                                                 <MaterialCommunityIcons name={item.icon} size={18} color={Colors.primary} />
                                                             )}
                                                         </View>
-                                                        <View style={{ marginLeft: 12 }}>
-                                                            <Text variant="labelLarge" style={{ fontWeight: 'bold' }}>{item.title}</Text>
-                                                            <Text variant="bodySmall" style={{ color: Colors.textSecondary }}>{item.subtitle}</Text>
+                                                        <View style={{ marginLeft: 12, flex: 1, minWidth: 0 }}>
+                                                            <Text variant="labelLarge" style={{ fontWeight: 'bold' }} numberOfLines={1}>{item.title}</Text>
+                                                            <Text variant="bodySmall" style={{ color: Colors.textSecondary }} numberOfLines={1}>{item.subtitle}</Text>
                                                         </View>
                                                     </TouchableOpacity>
                                                 ))}
                                             </ScrollView>
                                         </Surface>
-                                    </Animated.View>
-                                </Portal>
-                            )}
-                            <View style={styles.headerMetricsRow}>
-                                <TouchableOpacity
-                                    activeOpacity={0.8}
-                                    onPress={() => navigation.navigate('Properties', {
-                                        screen: 'BuildingPaymentScreen',
-                                        params: { filterLateOnly: true }
-                                    })}
-                                >
-                                    <Animated.View style={[
-                                        styles.headerMetricBadge,
-                                        { backgroundColor: Colors.error },
-                                        lateAnimatedStyle
-                                    ]}>
-                                        <MaterialCommunityIcons name="clock-alert" size={16} color="white" />
-                                        <Text style={[styles.headerMetricText, { color: 'white' }]}>{financials.latePaymentsCount}</Text>
-                                        <Text style={[styles.headerMetricLabel, { color: 'white' }]}>En retard</Text>
-                                    </Animated.View>
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-                    )}
+                                    )}
+                                </View>
 
-                    {/* Popover Background Overlay */}
-                    {(showNotifBox || showAdminBox) && (
-                        <Portal>
-                            <Pressable
-                                style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    zIndex: 90000,
-                                    backgroundColor: 'transparent'
-                                } as any}
-                                onPress={() => {
-                                    setShowNotifBox(false);
-                                    setShowAdminBox(false);
-                                }}
-                            />
-                        </Portal>
-                    )}
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, zIndex: 100000 }}>
-                        <LanguageSwitcher onLanguageChange={() => setLanguageVersion(v => v + 1)} />
-                        <IconButton
-                            icon="help-circle-outline"
-                            iconColor="white"
-                            size={28}
-                            onPress={showGuide}
-                        />
-                        <View style={{ position: 'relative', zIndex: 10001 }}>
-                            <IconButton
-                                icon="bell-outline"
-                                iconColor="white"
-                                size={28}
-                                onPress={() => {
-                                    if (!showNotifBox) {
-                                        markNotificationsAsSeen();
-                                    }
-                                    setShowNotifBox(!showNotifBox);
-                                    setShowAdminBox(false);
-                                }}
-                            />
-                            {unreadNotificationsCount > 0 && (
-                                <Badge
-                                    size={16}
-                                    style={{ position: 'absolute', top: 8, right: 8, backgroundColor: Colors.error }}
-                                >
-                                    {unreadNotificationsCount}
-                                </Badge>
-                            )}
-                            {showNotifBox && (
-                                <Portal>
-                                    <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: isMobile ? 20 : 80 }]} elevation={5}>
-                                        <View style={[styles.popoverHeader, { backgroundColor: Colors.primary + '05' }]}>
-                                            <Text variant="titleMedium" style={{ fontWeight: 'bold', color: Colors.primary }}>{i18n.t('dashboard.notificationsAndFeed')}</Text>
-                                            <IconButton icon="close" size={20} onPress={() => setShowNotifBox(false)} />
-                                        </View>
-                                        <Divider />
-                                        <View style={{ maxHeight: 350 }}>
-                                            {popoverNotifications.length > 0 ? (
-                                                <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
-                                                    {popoverNotifications.map((item, index) => (
-                                                        <TouchableOpacity
-                                                            key={item.id}
-                                                            style={[styles.miniNotiItem, index !== popoverNotifications.length - 1 && { borderBottomWidth: 1, borderBottomColor: '#f0f0f0' }]}
-                                                            onPress={() => {
-                                                                setShowNotifBox(false);
-                                                                if (item.type === 'expense') {
-                                                                    handleNavigate('Expenses', { searchText: item.subtitle });
-                                                                } else if (item.apartmentId) {
-                                                                    navigation.navigate('Properties', {
-                                                                        screen: 'ApartmentDetail',
-                                                                        params: { apartmentId: item.apartmentId }
-                                                                    });
-                                                                } else {
-                                                                    handleNavigate('Financial');
-                                                                }
-                                                            }}
-                                                        >
-                                                            <View style={[styles.miniNotiIcon, { backgroundColor: item.color + '15' }]}>
-                                                                <MaterialCommunityIcons name={item.icon as any} size={16} color={item.color} />
-                                                            </View>
-                                                            <View style={{ flex: 1, marginLeft: 10 }}>
-                                                                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                                                                    <Text variant="labelMedium" style={{ fontWeight: 'bold' }}>{item.title}</Text>
-                                                                    <Text style={{ fontSize: 9, color: Colors.textSecondary }}>{getRelativeDate(item.date)}</Text>
-                                                                </View>
-                                                                <Text variant="bodySmall" style={{ color: Colors.textSecondary, fontSize: 11 }} numberOfLines={1}>{item.subtitle}</Text>
-                                                            </View>
-                                                        </TouchableOpacity>
-                                                    ))}
-                                                </ScrollView>
-                                            ) : (
-                                                <View style={{ padding: 20, alignItems: 'center' }}>
-                                                    <Text style={{ color: Colors.textSecondary }}>{i18n.t('dashboard.noNotifications')}</Text>
-                                                </View>
-                                            )}
-                                            {visibleNotifCount < notifications.length && (
-                                                <>
-                                                    <Divider />
-                                                    <TouchableOpacity
-                                                        style={[styles.popoverSeeMore, { justifyContent: 'center' }]}
-                                                        onPress={() => {
-                                                            setLoadingMoreNotifs(true);
-                                                            setTimeout(() => {
-                                                                setVisibleNotifCount(prev => prev + 6);
-                                                                setLoadingMoreNotifs(false);
-                                                            }, 500);
-                                                        }}
-                                                        disabled={loadingMoreNotifs}
-                                                    >
-                                                        {loadingMoreNotifs ? (
-                                                            <ActivityIndicator size="small" color={Colors.primary} />
-                                                        ) : (
-                                                            <Text style={{ color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>{i18n.t('dashboard.loadMore')}</Text>
-                                                        )}
-                                                    </TouchableOpacity>
-                                                </>
-                                            )}
-                                            <Divider />
-                                            <TouchableOpacity
-                                                style={styles.popoverSeeMore}
-                                                onPress={() => {
-                                                    setShowNotifBox(false);
-                                                    handleNavigate('Financial');
-                                                }}
-                                            >
-                                                <Text style={{ color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>Afficher tous les détails financiers</Text>
-                                                <MaterialCommunityIcons name="chevron-right" size={18} color={Colors.primary} />
-                                            </TouchableOpacity>
-                                            <Divider />
-                                            <TouchableOpacity
-                                                style={styles.popoverSeeMore}
-                                                onPress={() => {
-                                                    setShowNotifBox(false);
-                                                    handleNavigate('Expenses', { resetFilter: true });
-                                                }}
-                                            >
-                                                <Text style={{ color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>Voir tous les détails des dépenses</Text>
-                                                <MaterialCommunityIcons name="chevron-right" size={18} color={Colors.primary} />
-                                            </TouchableOpacity>
-                                            <Divider />
-                                            <TouchableOpacity
-                                                style={styles.popoverSeeMore}
-                                                onPress={() => {
-                                                    setShowNotifBox(false);
-                                                    handleNavigate('Dashboard', { screen: 'NotificationHistory' });
-                                                }}
-                                            >
-                                                <Text style={{ color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>{i18n.t('dashboard.seeAll')}</Text>
-                                                <MaterialCommunityIcons name="chevron-right" size={18} color={Colors.primary} />
-                                            </TouchableOpacity>
-                                        </View>
-                                    </Surface>
-                                </Portal>
-                            )}
-                        </View>
-
-                        <View style={{ position: 'relative', zIndex: 10001 }}>
-                            <TouchableOpacity onPress={() => {
-                                setShowAdminBox(!showAdminBox);
-                                setShowNotifBox(false);
-                            }}>
-                                <Avatar.Icon
-                                    size={40}
-                                    icon="account"
-                                />
-                            </TouchableOpacity>
-                            {showAdminBox && (
-                                <Portal>
-                                    <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: isMobile ? 20 : 40, width: 220 }]} elevation={5}>
-                                        <View style={styles.popoverHeader}>
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                                                <Avatar.Icon size={30} icon="account" />
-                                                <Text variant="bodyMedium" style={{ fontWeight: 'bold' }}>{i18n.t('common.admin')}</Text>
+                                <View style={styles.headerMetricsRowDesktop}>
+                                    {currentMonthToPayCount > 0 && (
+                                        <TouchableOpacity activeOpacity={0.8} onPress={() => openPaymentManagement("to_pay")}>
+                                            <View style={[styles.headerMetricBadge, { backgroundColor: Colors.warning }]}>
+                                                <MaterialCommunityIcons name="clock-outline" size={16} color="white" />
+                                                <Text style={[styles.headerMetricText, { color: 'white' }]}>{currentMonthToPayCount}</Text>
+                                                <Text style={[styles.headerMetricLabel, { color: 'white' }]}>{i18n.t('apartments.toPay')}</Text>
                                             </View>
-                                            <IconButton icon="close" size={18} onPress={() => setShowAdminBox(false)} />
-                                        </View>
+                                        </TouchableOpacity>
+                                    )}
+                                    {currentMonthLateCount > 0 && (
+                                        <TouchableOpacity activeOpacity={0.8} onPress={() => openPaymentManagement("late")}>
+                                            <Animated.View style={[styles.headerMetricBadge, { backgroundColor: Colors.error }, lateAnimatedStyle]}>
+                                                <MaterialCommunityIcons name="clock-alert" size={16} color="white" />
+                                                <Text style={[styles.headerMetricText, { color: 'white' }]}>{currentMonthLateCount}</Text>
+                                                <Text style={[styles.headerMetricLabel, { color: 'white' }]}>{i18n.t('financial.late')}</Text>
+                                            </Animated.View>
+                                        </TouchableOpacity>
+                                    )}
+                                </View>
+
+                                <View style={styles.headerIconCluster}>
+                                    <TouchableOpacity
+                                        style={styles.capitalNavBtn}
+                                        onPress={() => setIsCapitalModalVisible(true)}
+                                        activeOpacity={0.85}
+                                    >
+                                        <MaterialCommunityIcons name="wallet-outline" size={16} color="white" />
+                                        <Text style={styles.capitalNavBtnText} numberOfLines={1}>
+                                            {i18n.t('financial.initialCapital')}
+                                        </Text>
+                                        <Text style={styles.capitalNavBtnAmount} numberOfLines={1}>
+                                            {initialCapital.toLocaleString()}
+                                        </Text>
+                                    </TouchableOpacity>
+                                    <LanguageSwitcher />
+                                    <IconButton icon="help-circle-outline" iconColor="white" size={24} onPress={showGuide} style={styles.headerIconBtn} />
+                                    <View style={{ position: 'relative' }}>
+                                        <IconButton
+                                            icon="bell-outline"
+                                            iconColor="white"
+                                            size={24}
+                                            style={styles.headerIconBtn}
+                                            onPress={() => {
+                                                if (!showNotifBox) markNotificationsAsSeen();
+                                                setShowNotifBox(!showNotifBox);
+                                                setShowAdminBox(false);
+                                            }}
+                                        />
+                                        {unreadNotificationsCount > 0 && (
+                                            <Badge size={16} style={{ position: 'absolute', top: 6, right: 6, backgroundColor: Colors.error }}>
+                                                {unreadNotificationsCount}
+                                            </Badge>
+                                        )}
+                                    </View>
+                                    <TouchableOpacity
+                                        onPress={() => {
+                                            setShowAdminBox(!showAdminBox);
+                                            setShowNotifBox(false);
+                                        }}
+                                        style={styles.headerAvatarBtn}
+                                    >
+                                        <UserAvatar size={36} />
+                                    </TouchableOpacity>
+                                </View>
+                            </View>
+                        )}
+
+                        {showNotifBox && (
+                            <Portal>
+                                <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: isMobile ? 16 : 80 }]} elevation={5}>
+                                    <View style={[styles.popoverHeader, { backgroundColor: Colors.primary + '05' }]}>
+                                        <Text variant="titleMedium" style={{ fontWeight: 'bold', color: Colors.primary }}>{i18n.t('dashboard.notificationsAndFeed')}</Text>
+                                        <IconButton icon="close" size={20} onPress={() => setShowNotifBox(false)} />
+                                    </View>
+                                    <Divider />
+                                    <View style={{ maxHeight: 350 }}>
+                                        {popoverNotifications.length > 0 ? (
+                                            <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
+                                                {popoverNotifications.map((item, index) => (
+                                                    <TouchableOpacity
+                                                        key={item.id}
+                                                        style={[styles.miniNotiItem, index !== popoverNotifications.length - 1 && { borderBottomWidth: 1, borderBottomColor: '#f0f0f0' }]}
+                                                        onPress={() => {
+                                                            setShowNotifBox(false);
+                                                            if (item.type === 'expense') {
+                                                                handleNavigate('Expenses', { searchText: item.subtitle });
+                                                            } else if (item.apartmentId) {
+                                                                navigation.navigate('Properties', {
+                                                                    screen: 'ApartmentDetail',
+                                                                    params: { apartmentId: item.apartmentId }
+                                                                });
+                                                            } else {
+                                                                handleNavigate('Financial');
+                                                            }
+                                                        }}
+                                                    >
+                                                        <View style={[styles.miniNotiIcon, { backgroundColor: item.color + '15' }]}>
+                                                            <MaterialCommunityIcons name={item.icon as any} size={16} color={item.color} />
+                                                        </View>
+                                                        <View style={{ flex: 1, marginLeft: 10 }}>
+                                                            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                                                                <Text variant="labelMedium" style={{ fontWeight: 'bold' }}>{item.title}</Text>
+                                                                <Text style={{ fontSize: 9, color: Colors.textSecondary }}>{getRelativeDate(item.date)}</Text>
+                                                            </View>
+                                                            <Text variant="bodySmall" style={{ color: Colors.textSecondary, fontSize: 11 }} numberOfLines={1}>{item.subtitle}</Text>
+                                                        </View>
+                                                    </TouchableOpacity>
+                                                ))}
+                                            </ScrollView>
+                                        ) : (
+                                            <View style={{ padding: 20, alignItems: 'center' }}>
+                                                <Text style={{ color: Colors.textSecondary }}>{i18n.t('dashboard.noNotifications')}</Text>
+                                            </View>
+                                        )}
+                                        {visibleNotifCount < notifications.length && (
+                                            <>
+                                                <Divider />
+                                                <TouchableOpacity
+                                                    style={[styles.popoverSeeMore, { justifyContent: 'center' }]}
+                                                    onPress={() => {
+                                                        setLoadingMoreNotifs(true);
+                                                        setTimeout(() => {
+                                                            setVisibleNotifCount(prev => prev + 6);
+                                                            setLoadingMoreNotifs(false);
+                                                        }, 500);
+                                                    }}
+                                                    disabled={loadingMoreNotifs}
+                                                >
+                                                    {loadingMoreNotifs ? (
+                                                        <ActivityIndicator size="small" color={Colors.primary} />
+                                                    ) : (
+                                                        <Text style={{ color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>{i18n.t('dashboard.loadMore')}</Text>
+                                                    )}
+                                                </TouchableOpacity>
+                                            </>
+                                        )}
                                         <Divider />
-                                        <View style={{ padding: 5 }}>
-                                            <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); handleNavigate('Profile'); }}>
-                                                <MaterialCommunityIcons name="account-outline" size={20} color={Colors.textPrimary} />
-                                                <Text style={styles.popoverLinkText}>Mon Profil</Text>
-                                            </TouchableOpacity>
-                                            <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); handleNavigate('Settings'); }}>
-                                                <MaterialCommunityIcons name="cog-outline" size={20} color={Colors.textPrimary} />
-                                                <Text style={styles.popoverLinkText}>Paramètres</Text>
-                                            </TouchableOpacity>
-                                            <Divider style={{ marginVertical: 5 }} />
-                                            <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); logout(); }}>
-                                                <MaterialCommunityIcons name="logout" size={20} color={Colors.error} />
-                                                <Text style={[styles.popoverLinkText, { color: Colors.error }]}>Se déconnecter</Text>
-                                            </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={styles.popoverSeeMore}
+                                            onPress={() => {
+                                                setShowNotifBox(false);
+                                                handleNavigate('Dashboard', { screen: 'NotificationHistory' });
+                                            }}
+                                        >
+                                            <Text style={{ color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>{i18n.t('dashboard.seeAll')}</Text>
+                                            <MaterialCommunityIcons name="chevron-right" size={18} color={Colors.primary} />
+                                        </TouchableOpacity>
+                                    </View>
+                                </Surface>
+                            </Portal>
+                        )}
+
+                        {!isMobile && showAdminBox && (
+                            <Portal>
+                                <Surface style={[styles.popoverBox, { position: 'absolute', top: 70, right: 40, width: 220 }]} elevation={5}>
+                                    <View style={styles.popoverHeader}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                                            <UserAvatar size={30} />
+                                            <Text variant="bodyMedium" style={{ fontWeight: 'bold' }}>{i18n.t('common.admin')}</Text>
                                         </View>
-                                    </Surface>
-                                </Portal>
-                            )}
-                        </View>
+                                        <IconButton icon="close" size={18} onPress={() => setShowAdminBox(false)} />
+                                    </View>
+                                    <Divider />
+                                    <View style={{ padding: 5 }}>
+                                        <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); handleNavigate('Profile'); }}>
+                                            <MaterialCommunityIcons name="account-outline" size={20} color={Colors.textPrimary} />
+                                            <Text style={styles.popoverLinkText}>{i18n.t('common.myProfile')}</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); handleNavigate('Settings'); }}>
+                                            <MaterialCommunityIcons name="cog-outline" size={20} color={Colors.textPrimary} />
+                                            <Text style={styles.popoverLinkText}>{i18n.t('nav.settings')}</Text>
+                                        </TouchableOpacity>
+                                        <Divider style={{ marginVertical: 5 }} />
+                                        <TouchableOpacity style={styles.popoverLink} onPress={() => { setShowAdminBox(false); logout(); }}>
+                                            <MaterialCommunityIcons name="logout" size={20} color={Colors.error} />
+                                            <Text style={[styles.popoverLinkText, { color: Colors.error }]}>{i18n.t('settings.logOut')}</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </Surface>
+                            </Portal>
+                        )}
                     </View>
-                </View>
+                }
+            >
+                {isMobile && (
+                    <View style={styles.headerMetricsRow}>
+                        {currentMonthToPayCount > 0 && (
+                            <TouchableOpacity activeOpacity={0.8} onPress={() => openPaymentManagement("to_pay")}>
+                                <View style={[styles.headerMetricBadge, { backgroundColor: Colors.warning }]}>
+                                    <MaterialCommunityIcons name="clock-outline" size={14} color="white" />
+                                    <Text style={[styles.headerMetricText, { color: 'white', fontSize: 13 }]}>{currentMonthToPayCount}</Text>
+                                    <Text style={[styles.headerMetricLabel, { color: 'white' }]}>{i18n.t('apartments.toPay')}</Text>
+                                </View>
+                            </TouchableOpacity>
+                        )}
+                        {currentMonthLateCount > 0 && (
+                            <TouchableOpacity activeOpacity={0.8} onPress={() => openPaymentManagement("late")}>
+                                <View style={[styles.headerMetricBadge, { backgroundColor: Colors.error }]}>
+                                    <MaterialCommunityIcons name="clock-alert" size={14} color="white" />
+                                    <Text style={[styles.headerMetricText, { color: 'white', fontSize: 13 }]}>{currentMonthLateCount}</Text>
+                                    <Text style={[styles.headerMetricLabel, { color: 'white' }]}>{i18n.t('financial.late')}</Text>
+                                </View>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+                )}
+            </ScreenHeader>
+
+            <SafeAreaView style={{ flex: 1, zIndex: 1 }} edges={['bottom', 'left', 'right']}>
 
                 <ResponsiveLayout
                     contentContainerStyle={[
@@ -733,323 +834,79 @@ export const DashboardScreen = () => {
                     <View style={shouldUseWebLayout ? styles.webLayoutContainer : null}>
                         {/* Left Column: Metrics and Management */}
                         <View style={shouldUseWebLayout ? styles.webLeftColumn : null}>
-                            {/* Key Metrics */}
+                            {/* Collection cockpit - month-scoped (derived from Firestore data) */}
                             <View style={[styles.metricsContainer, !isMobile && { marginTop: 0, paddingHorizontal: 0 }]}>
-                                <Surface
-                                    style={[
-                                        styles.summaryCard,
-                                        !isMobile && {
-                                            borderRadius: 24,
-                                            padding: 24,
-                                            backgroundColor: 'white',
-                                            borderColor: '#EDF2F7',
-                                            borderWidth: 1.2,
-                                            elevation: 3,
-                                            shadowColor: '#000',
-                                            shadowOffset: { width: 0, height: 6 },
-                                            shadowOpacity: 0.04,
-                                            shadowRadius: 15,
-                                        },
-                                        isMobile && { elevation: 3, borderRadius: 20 }
-                                    ]}
-                                    elevation={!isMobile ? 0 : 3}
-                                >
-                                    <View style={styles.summaryHeader}>
-                                        <View>
-                                            <Text style={[styles.summaryTitle, !isMobile && { fontSize: 20 }]}>{i18n.t('dashboard.revenuePerformance')}</Text>
-                                            <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                                                <MaterialCommunityIcons name="circle" size={8} color={Colors.success} />
-                                                <Text variant="bodySmall" style={{ color: Colors.textSecondary, marginLeft: 6 }}>Temps réel</Text>
-                                            </View>
-                                        </View>
-                                        {!isMobile && (
-                                            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                                                <TouchableOpacity
-                                                    onPress={() => showWidgetInfo("Taux d'occupation", "Pourcentage d'unités occupées sur l'ensemble du parc immobilier.", "account-group-outline", "#10B981", 'Properties')}
-                                                    style={{ marginRight: 2 }}
-                                                >
-                                                    <View style={{
-                                                        flexDirection: 'row',
-                                                        alignItems: 'center',
-                                                        backgroundColor: '#10B98110',
-                                                        paddingHorizontal: 10,
-                                                        paddingVertical: 8,
-                                                        borderRadius: 12,
-                                                        gap: 6,
-                                                        borderWidth: 1,
-                                                        borderColor: '#10B98120'
-                                                    }}>
-                                                        <MaterialCommunityIcons name="account-group" size={18} color="#10B981" />
-                                                        <View>
-                                                            <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#10B981', lineHeight: 14 }}>{financials.globalOccupancyRate}%</Text>
-                                                            <Text style={{ fontSize: 8, color: Colors.textSecondary, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 }}>Occup.</Text>
-                                                        </View>
-                                                    </View>
-                                                </TouchableOpacity>
-
-                                                <TouchableOpacity onPress={() => setIsBulkModalVisible(true)}>
-                                                    <View style={{
-                                                        flexDirection: 'row',
-                                                        alignItems: 'center',
-                                                        backgroundColor: Colors.success + '15',
-                                                        paddingHorizontal: 12,
-                                                        paddingVertical: 8,
-                                                        borderRadius: 12,
-                                                        gap: 6,
-                                                        borderWidth: 1,
-                                                        borderColor: Colors.success + '30'
-                                                    }}>
-                                                        <MaterialCommunityIcons name="file-document-multiple-outline" size={18} color={Colors.success} />
-                                                        <Text style={{ fontSize: 13, fontWeight: 'bold', color: Colors.success }}>Generer recus</Text>
-                                                    </View>
-                                                </TouchableOpacity>
-                                            </View>
-                                        )}
-                                    </View>
-
-                                    <View style={[styles.summaryStats, !isMobile && { gap: 30 }]}>
-                                        {/* Revenue Item */}
-                                        <TouchableOpacity
-                                            activeOpacity={0.7}
-                                            onPress={() => showWidgetInfo(i18n.t('financial.revenue'), "Recettes totales collectées (Frais de syndic + Loyer).", "safe", Colors.primary, 'Financial')}
-                                            style={[styles.statItem, !isMobile && styles.webStatItem]}
-                                        >
-                                            {!isMobile ? (
-                                                <View style={[styles.statIconBox, { backgroundColor: Colors.primary + '10' }]}>
-                                                    <MaterialCommunityIcons name="safe" size={30} color={Colors.primary} />
-                                                </View>
-                                            ) : (
-                                                <MaterialCommunityIcons name="arrow-up-circle" size={20} color={Colors.primary} style={{ marginBottom: 5 }} />
-                                            )}
-                                            <View style={!isMobile ? { marginLeft: 15 } : { alignItems: 'center' }}>
-                                                <Text style={[styles.statLabel, !isMobile && { fontSize: 13 }]} numberOfLines={1}>{i18n.t('financial.revenue')}</Text>
-                                                <CountUpText
-                                                    value={financials.totalRevenue}
-                                                    prefix="+"
-                                                    suffix=" MAD"
-                                                    style={[styles.statValue, { color: Colors.primary, fontSize: isMobile ? 14 : 22, textAlign: isMobile ? 'center' : 'left' }]}
-                                                />
-                                            </View>
-                                        </TouchableOpacity>
-
-                                        {isMobile ? <View style={styles.dividerVertical} /> : <View style={styles.webDividerVertical} />}
-
-                                        {/* Expenses Item */}
-                                        <TouchableOpacity
-                                            activeOpacity={0.7}
-                                            onPress={() => showWidgetInfo(i18n.t('financial.expenses'), "Total des dépenses opérationnelles enregistrées.", "credit-card-outline", Colors.error, 'Expenses')}
-                                            style={[styles.statItem, !isMobile && styles.webStatItem]}
-                                        >
-                                            {!isMobile ? (
-                                                <View style={[styles.statIconBox, { backgroundColor: Colors.error + '10' }]}>
-                                                    <MaterialCommunityIcons name="credit-card-outline" size={30} color={Colors.error} />
-                                                </View>
-                                            ) : (
-                                                <MaterialCommunityIcons name="arrow-down-circle" size={20} color={Colors.error} style={{ marginBottom: 5 }} />
-                                            )}
-                                            <View style={!isMobile ? { marginLeft: 15 } : { alignItems: 'center' }}>
-                                                <Text style={[styles.statLabel, !isMobile && { fontSize: 13 }]} numberOfLines={1}>{i18n.t('financial.expenses')}</Text>
-                                                <CountUpText
-                                                    value={financials.totalExpenses}
-                                                    prefix="-"
-                                                    suffix=" MAD"
-                                                    style={[styles.statValue, { color: Colors.error, fontSize: isMobile ? 14 : 22, textAlign: isMobile ? 'center' : 'left' }]}
-                                                />
-                                            </View>
-                                        </TouchableOpacity>
-
-                                        {isMobile ? <View style={styles.dividerVertical} /> : <View style={styles.webDividerVertical} />}
-
-                                        {/* Net Profit Item */}
-                                        <TouchableOpacity
-                                            activeOpacity={0.7}
-                                            onPress={() => showWidgetInfo(i18n.t('financial.netProfit'), "Solde net (Total Recettes - Total Dépenses).", "bank-outline", Colors.success, 'Financial')}
-                                            style={[styles.statItem, !isMobile && styles.webStatItem]}
-                                        >
-                                            {!isMobile ? (
-                                                <View style={[styles.statIconBox, { backgroundColor: Colors.success + '10' }]}>
-                                                    <MaterialCommunityIcons name="bank-outline" size={30} color={Colors.success} />
-                                                </View>
-                                            ) : (
-                                                <MaterialCommunityIcons name="check-decagram" size={20} color={Colors.success} style={{ marginBottom: 5 }} />
-                                            )}
-                                            <View style={!isMobile ? { marginLeft: 15 } : { alignItems: 'center' }}>
-                                                <Text style={[styles.statLabel, !isMobile && { fontSize: 13 }]} numberOfLines={1}>{i18n.t('financial.netProfit')}</Text>
-                                                <CountUpText
-                                                    value={financials.netProfit}
-                                                    suffix=" MAD"
-                                                    style={[styles.statValue, { color: financials.netProfit >= 0 ? Colors.success : Colors.error, fontSize: isMobile ? 14 : 22, textAlign: isMobile ? 'center' : 'left' }]}
-                                                />
-                                            </View>
-                                        </TouchableOpacity>
-                                    </View>
-                                </Surface>
+                                <CollectionCockpit
+                                    snapshot={monthSnapshot}
+                                    isMobile={isMobile}
+                                    onOpenPayments={openPaymentManagement}
+                                    onOpenUnit={(apartmentId) => {
+                                        const unit = monthSnapshot.actionUnits.find((u) => u.apartmentId === apartmentId);
+                                        if (unit) {
+                                            openPayerInPayments(apartmentId, {
+                                                buildingId: unit.buildingId,
+                                                status: unit.status,
+                                                mode: unit.mode,
+                                            });
+                                            return;
+                                        }
+                                        navigation.navigate('Properties', {
+                                            screen: 'ApartmentDetail',
+                                            params: { apartmentId }
+                                        });
+                                    }}
+                                    onOpenResidence={(residenceId) => navigation.navigate('Properties', {
+                                        screen: 'ResidenceDetail',
+                                        params: { residenceId }
+                                    })}
+                                    onOpenIncidents={() => handleNavigate('Expenses')}
+                                    onExportMonth={handleExportMonthReport}
+                                    goal={{
+                                        amount: goal.amount,
+                                        period: goal.period,
+                                        type: goal.type,
+                                        percentage: goalMetrics.percentage,
+                                        actualValue: goalMetrics.actualValue,
+                                    }}
+                                    onEditGoal={() => setIsEditingGoal(true)}
+                                    historical={{
+                                        totalRevenue: financials.totalRevenue,
+                                        totalExpenses: financials.totalExpenses,
+                                        netProfit: financials.netProfit,
+                                    }}
+                                    occupancyRate={financials.globalOccupancyRate}
+                                    onOpenOccupancy={() =>
+                                        showWidgetInfo(
+                                            i18n.t('dashboard.occupancyRate'),
+                                            i18n.t('dashboard.occupancyDesc'),
+                                            "account-group-outline",
+                                            "#10B981",
+                                            'Properties'
+                                        )
+                                    }
+                                    onGenerateReceipts={() => setIsBulkModalVisible(true)}
+                                />
                             </View>
 
-                            {/* Capital Initial Widget */}
-                            <View style={[styles.section, !isMobile && { paddingHorizontal: 0, marginTop: 10 }]}>
-                                <InteractiveCard
-                                    onPress={() => setIsEditingCapital(true)}
-                                    style={[styles.capitalCard, isMobile && { padding: 12 }]}
-                                    elevation={2}
-                                    glowColor={Colors.secondary}
-                                >
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                                            <View style={[styles.goalIconBg, { backgroundColor: Colors.secondary + '15', width: isMobile ? 36 : 48, height: isMobile ? 36 : 48 }]}>
-                                                <MaterialCommunityIcons name="wallet-outline" size={isMobile ? 20 : 24} color={Colors.secondary} />
-                                            </View>
-                                            <View style={{ marginLeft: 12 }}>
-                                                <Text variant={isMobile ? "bodySmall" : "titleMedium"} style={{ fontWeight: 'bold' }}>{i18n.t('financial.initialCapital')}</Text>
-                                                <Text variant="bodySmall" style={{ color: Colors.textSecondary, fontSize: isMobile ? 10 : 12 }}>{i18n.t('financial.startingBalance')}</Text>
-                                            </View>
-                                        </View>
-                                        <View style={{ alignItems: 'flex-end' }}>
-                                            <Text variant={isMobile ? "titleSmall" : "titleLarge"} style={{ fontWeight: 'bold', color: Colors.secondary }}>
-                                                {initialCapital.toLocaleString()} MAD
-                                            </Text>
-                                            <TouchableOpacity onPress={() => setIsEditingCapital(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                                                <Text style={{ fontSize: 10, color: Colors.textSecondary }}>Modifier</Text>
-                                                <MaterialCommunityIcons name="pencil" size={12} color={Colors.textSecondary} />
-                                            </TouchableOpacity>
-                                        </View>
-                                    </View>
-                                </InteractiveCard>
-                            </View>
-
-
-                            {/* Goal Progress Section & Occupancy */}
-                            <View style={[styles.section, !isMobile && { paddingHorizontal: 0 }]}>
-                                <View style={{ flexDirection: 'column' }}>
-
-                                    {/* Goal Widget */}
-                                    <InteractiveCard
-                                        onPress={() => showWidgetInfo("Objectif Financier", "Statut de progression vers votre objectif financier (Mensuel/Annuel).", "target", "#C5A059", 'Settings')}
-                                        style={[styles.goalCard, { flex: 1 }, isMobile && { padding: 12 }]}
-                                        elevation={3}
-                                        glowColor={goalMetrics.actualValue < 0 ? Colors.error : "#C5A059"}
-                                    >
-                                        <View style={styles.goalHeader}>
-                                            <View style={styles.goalTitleRow}>
-                                                <View style={[styles.goalIconBg, { backgroundColor: (goalMetrics.actualValue < 0 ? Colors.error : "#C5A059") + '15' }, isMobile && { width: 36, height: 36, borderRadius: 10 }]}>
-                                                    <MaterialCommunityIcons
-                                                        name={goalMetrics.actualValue < 0 ? "trending-down" : "target"}
-                                                        size={isMobile ? 18 : 24}
-                                                        color={goalMetrics.actualValue < 0 ? Colors.error : "#C5A059"}
-                                                    />
-                                                </View>
-                                                <View>
-                                                    <Text variant={isMobile ? "bodySmall" : "titleMedium"} style={{ fontWeight: 'bold', fontSize: isMobile ? 11 : undefined }} numberOfLines={1}>
-                                                        Objectif {goal.period === 'monthly' ? 'Mens.' : 'Ann.'}
-                                                    </Text>
-                                                    <Text variant="bodySmall" style={{ color: Colors.textSecondary, fontSize: isMobile ? 8 : 10 }}>
-                                                        {goal.type === 'revenue' ? 'Recettes' : 'Bénéfice'}
-                                                    </Text>
-                                                </View>
-                                            </View>
-                                            <View style={styles.goalValueRow}>
-                                                <TouchableOpacity onPress={() => setIsEditingGoal(true)}>
-                                                    <Animated.View style={[goal.amount === 0 ? animatedIconStyle : null, { marginRight: 10 }]}>
-                                                        <MaterialCommunityIcons
-                                                            name={goal.amount === 0 ? "plus-circle" : "cog"}
-                                                            size={24}
-                                                            color={goal.amount === 0 ? "#FFD700" : Colors.textSecondary}
-                                                        />
-                                                    </Animated.View>
-                                                </TouchableOpacity>
-                                                <Text variant={isMobile ? "titleMedium" : "titleLarge"} style={{ fontWeight: 'bold', fontSize: isMobile ? 18 : undefined, color: goalMetrics.actualValue < 0 ? Colors.error : "#C5A059" }}>
-                                                    {goal.amount > 0 ? `${goalMetrics.percentage}%` : "--%"}
-                                                </Text>
-                                            </View>
-                                        </View>
-
-                                        <View style={styles.progressSection}>
-                                            {goal.amount > 0 ? (
-                                                <>
-                                                    <View style={styles.progressBarBg}>
-                                                        <LinearGradient
-                                                            colors={goalMetrics.actualValue < 0 ? [Colors.error, '#ff4d4d'] : ['#D4AF37', '#C5A059']}
-                                                            start={{ x: 0, y: 0 }}
-                                                            end={{ x: 1, y: 0 }}
-                                                            style={[styles.progressBarFill, { width: `${Math.min(goalMetrics.progress * 100, 100)}%` }]}
-                                                        />
-                                                    </View>
-                                                    <View style={styles.goalFooter}>
-                                                        <Text variant="bodySmall" style={[styles.goalStatus, { fontSize: isMobile ? 10 : 12 }, goalMetrics.actualValue < 0 && { color: Colors.error }]}>
-                                                            {goalMetrics.actualValue.toLocaleString()} / {goal.amount.toLocaleString()} MAD
-                                                        </Text>
-                                                        <Text variant="bodySmall" style={[
-                                                            styles.goalLabel,
-                                                            { fontSize: isMobile ? 9 : 11 },
-                                                            { color: goalMetrics.actualValue < 0 ? Colors.error : (goalMetrics.percentage >= 100 ? Colors.success : Colors.textSecondary) }
-                                                        ]}>
-                                                            {goalMetrics.actualValue < 0 ? "Déficit ⚠️" : (goalMetrics.percentage >= 100 ? "Atteint ! 🎉" : "En cours...")}
-                                                        </Text>
-                                                    </View>
-                                                </>
-                                            ) : (
-                                                <View style={styles.emptyGoalBox}>
-                                                    <Text variant="bodyMedium" style={styles.emptyGoalText}>
-                                                        Aucun objectif défini. Cliquez pour configurer.
-                                                    </Text>
-                                                </View>
-                                            )}
-                                        </View>
-                                    </InteractiveCard>
-                                </View>
-                            </View>
-
-                            {/* Quick Access */}
-                            <View style={[styles.section, !isMobile && { paddingHorizontal: 0 }]}>
-                                <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.propertyManagement')}</Text>
-                                <View style={[styles.quickGrid, !isMobile && { gap: 20, justifyContent: 'flex-start', flexWrap: 'nowrap' }]}>
-                                    <QuickAction
-                                        icon="home-city"
-                                        label={i18n.t('residences.title')}
-                                        color={Colors.primary}
-                                        count={residences.length.toString()}
-                                        onPress={() => handleNavigate('Properties')}
-                                        width={isMobile ? '31%' : undefined}
-                                        isMobile={isMobile}
-                                    />
-                                    <QuickAction
-                                        icon="office-building"
-                                        label={i18n.t('nav.buildings')}
-                                        color="#7C4DFF"
-                                        count={buildings.length.toString()}
-                                        onPress={() => handleNavigate('Properties', { screen: 'Buildings' })}
-                                        width={isMobile ? '31%' : undefined}
-                                        isMobile={isMobile}
-                                    />
-                                    <QuickAction
-                                        icon="home-variant"
-                                        label={i18n.t('nav.units')}
-                                        color="#00BCD4"
-                                        count={apartments.length.toString()}
-                                        onPress={() => handleNavigate('Properties', { screen: 'Apartments' })}
-                                        width={isMobile ? '31%' : undefined}
-                                        isMobile={isMobile}
-                                    />
-                                </View>
-                            </View>
                         </View>
 
                         {/* Right Column: Visual and Feed (Web Only) */}
                         {!isMobile && (
                             <View style={styles.webRightColumn}>
-                                {/* Portfolio Balance Chart */}
+                                {/* Month collection chart instead of all-time balance */}
                                 <View style={[styles.section, { marginTop: 0, paddingHorizontal: 0 }]}>
-                                    <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.portfolioBalance')}</Text>
-                                    <Card style={[styles.chartCard, { height: 'auto', paddingVertical: 20 }]}>
+                                    <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.monthBreakdown')}</Text>
+                                    <Card style={[styles.chartCard, { height: 'auto', paddingVertical: 16 }]}>
                                         <View style={{ alignItems: 'center', width: '100%' }}>
                                             <DashboardPieChart
                                                 data={[
-                                                    { name: i18n.t('financial.revenue'), value: financials.totalRevenue, color: Colors.primary },
-                                                    { name: i18n.t('financial.expenses'), value: financials.totalExpenses, color: Colors.error },
-                                                    { name: i18n.t('financial.netProfit'), value: financials.netProfit > 0 ? financials.netProfit : 0, color: Colors.success },
-                                                ]}
+                                                    { name: i18n.t('dashboard.metrics.collected'), value: monthSnapshot.collectedAmount || 0, color: Colors.success },
+                                                    { name: i18n.t('apartments.toPay'), value: monthSnapshot.toPayAmount || 0, color: Colors.warning },
+                                                    { name: i18n.t('financial.late'), value: monthSnapshot.lateAmount || 0, color: Colors.error },
+                                                    { name: i18n.t('financial.expenses'), value: monthSnapshot.monthExpenses || 0, color: Colors.primaryLight },
+                                                ].filter(d => d.value > 0)}
                                                 width={chartWidth}
-                                                height={210}
+                                                height={200}
                                             />
                                         </View>
                                     </Card>
@@ -1058,7 +915,7 @@ export const DashboardScreen = () => {
                                 {/* Recent Activities */}
                                 <View style={[styles.section, { marginTop: 20, paddingHorizontal: 0 }]}>
                                     <View style={styles.sectionHeader}>
-                                        <Text variant="titleMedium" style={styles.sectionTitle}>Notifications & Flux</Text>
+                                        <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.notificationsAndFeed')}</Text>
                                         <TouchableOpacity onPress={() => handleNavigate('Dashboard', { screen: 'NotificationHistory' })}>
                                             <Text style={styles.seeAll}>{i18n.t('residenceDetail.seeAll')}</Text>
                                         </TouchableOpacity>
@@ -1098,19 +955,19 @@ export const DashboardScreen = () => {
                     {/* Mobile Only: Chart and Activities (as they were originally) */}
                     {isMobile && (
                         <>
-                            {/* Portfolio Balance Chart */}
+                            {/* Mobile: month chart only (lighter than full portfolio) */}
                             <View style={[styles.section, !isMobile && { marginTop: 15 }]}>
-                                <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.portfolioBalance')}</Text>
-                                <Card style={[styles.chartCard, { height: 'auto', paddingVertical: 20 }]}>
+                                <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.monthBreakdown')}</Text>
+                                <Card style={[styles.chartCard, { height: 'auto', paddingVertical: 16 }]}>
                                     <View style={{ alignItems: 'center', width: '100%' }}>
                                         <DashboardPieChart
                                             data={[
-                                                { name: i18n.t('financial.revenue'), value: financials.totalRevenue, color: Colors.primary },
-                                                { name: i18n.t('financial.expenses'), value: financials.totalExpenses, color: Colors.error },
-                                                { name: i18n.t('financial.netProfit'), value: financials.netProfit > 0 ? financials.netProfit : 0, color: Colors.success },
-                                            ]}
+                                                { name: i18n.t('dashboard.metrics.collected'), value: monthSnapshot.collectedAmount || 0, color: Colors.success },
+                                                { name: i18n.t('apartments.toPay'), value: monthSnapshot.toPayAmount || 0, color: Colors.warning },
+                                                { name: i18n.t('financial.late'), value: monthSnapshot.lateAmount || 0, color: Colors.error },
+                                            ].filter(d => d.value > 0)}
                                             width={chartWidth}
-                                            height={isMobile ? 150 : 210}
+                                            height={150}
                                         />
                                     </View>
                                 </Card>
@@ -1119,7 +976,7 @@ export const DashboardScreen = () => {
                             {/* Recent Activities */}
                             <View style={[styles.section, !isMobile && { marginTop: 20 }]}>
                                 <View style={styles.sectionHeader}>
-                                    <Text variant="titleMedium" style={styles.sectionTitle}>Notifications & Flux</Text>
+                                    <Text variant="titleMedium" style={styles.sectionTitle}>{i18n.t('dashboard.notificationsAndFeed')}</Text>
                                     <TouchableOpacity onPress={() => handleNavigate('Dashboard', { screen: 'NotificationHistory' })}>
                                         <Text style={styles.seeAll}>{i18n.t('residenceDetail.seeAll')}</Text>
                                     </TouchableOpacity>
@@ -1190,7 +1047,7 @@ export const DashboardScreen = () => {
                                 </Text>
 
                                 <View style={{ width: '100%' }}>
-                                    <Button mode="outlined" onPress={hideWidgetInfo} style={{ width: '100%', borderColor: Colors.border }}>Fermer</Button>
+                                    <Button mode="outlined" onPress={hideWidgetInfo} style={{ width: '100%', borderColor: Colors.border }}>{i18n.t('common.close')}</Button>
                                 </View>
                             </Animated.View>
                         </Modal>
@@ -1223,7 +1080,7 @@ export const DashboardScreen = () => {
                             onPress={() => { setBulkScope('all'); setBulkTargetId(''); }}
                             style={[styles.modalTab, bulkScope === 'all' && styles.activeTab]}
                         >
-                            <Text style={[styles.tabText, bulkScope === 'all' && styles.activeTabText]}>Tous les Appts</Text>
+                            <Text style={[styles.tabText, bulkScope === 'all' && styles.activeTabText]}>{i18n.t('dashboard.allAptsShort')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             onPress={() => { setBulkScope('residence'); setBulkTargetId(''); }}
@@ -1235,7 +1092,7 @@ export const DashboardScreen = () => {
                             onPress={() => { setBulkScope('search'); setBulkTargetId(''); }}
                             style={[styles.modalTab, bulkScope === 'search' && styles.activeTab]}
                         >
-                            <Text style={[styles.tabText, bulkScope === 'search' && styles.activeTabText]}>Recherche</Text>
+                            <Text style={[styles.tabText, bulkScope === 'search' && styles.activeTabText]}>{i18n.t('common.search')}</Text>
                         </TouchableOpacity>
                     </View>
 
@@ -1258,7 +1115,7 @@ export const DashboardScreen = () => {
                                                 borderColor: Colors.primary + '30'
                                             }}>
                                                 <Text style={{ fontSize: 11, color: Colors.primary, fontWeight: 'bold' }}>
-                                                    {apt?.tenantName || `Appt ${apt?.unitNumber}`}
+                                                    {apt?.tenantName || `${i18n.t('common.apartmentShort')} ${apt?.unitNumber}`}
                                                 </Text>
                                                 <TouchableOpacity onPress={() => toggleBulkAptSelection(id)} style={{ marginLeft: 6 }}>
                                                     <MaterialCommunityIcons name="close-circle" size={14} color={Colors.primary} />
@@ -1267,13 +1124,13 @@ export const DashboardScreen = () => {
                                         );
                                     })}
                                     <TouchableOpacity onPress={() => setSelectedBulkAptIds([])} style={{ alignSelf: 'center', marginLeft: 5 }}>
-                                        <Text style={{ fontSize: 11, color: Colors.error, textDecorationLine: 'underline' }}>Tout effacer</Text>
+                                        <Text style={{ fontSize: 11, color: Colors.error, textDecorationLine: 'underline' }}>{i18n.t('common.clearAll')}</Text>
                                     </TouchableOpacity>
                                 </View>
                             )}
 
                             <Searchbar
-                                placeholder="Rechercher par N° ou Nom..."
+                                placeholder={i18n.t('common.searchByNumberOrName')}
                                 onChangeText={setBulkSearchQuery}
                                 value={bulkSearchQuery}
                                 style={{
@@ -1387,14 +1244,14 @@ export const DashboardScreen = () => {
                             icon="file-document-check"
                             disabled={bulkScope === 'residence' && !bulkTargetId}
                         >
-                            Générer Reçus ({filteredAptsForBulk.length})
+                            {i18n.t('dashboard.generateReceiptsCount', { count: filteredAptsForBulk.length })}
                         </Button>
                         <Button
                             mode="text"
                             onPress={() => setIsBulkModalVisible(false)}
                             textColor={Colors.textSecondary}
                         >
-                            Annuler
+                            {i18n.t('common.cancel')}
                         </Button>
                     </View>
                 </Modal>
@@ -1402,10 +1259,10 @@ export const DashboardScreen = () => {
                 {/* Goal Editing Modal */}
                 <Modal visible={isEditingGoal} onDismiss={() => setIsEditingGoal(false)} contentContainerStyle={styles.modal}>
                     <View style={styles.goalModal}>
-                        <Text variant="titleLarge" style={styles.modalTitle}>Paramétrer l'objectif</Text>
+                        <Text variant="titleLarge" style={styles.modalTitle}>{i18n.t('dashboard.goal.configureTitle')}</Text>
 
                         <TextInput
-                            label="Montant de l'objectif (MAD)"
+                            label={i18n.t('dashboard.goal.amountLabel')}
                             value={goalAmount}
                             onChangeText={setGoalAmount}
                             keyboardType="numeric"
@@ -1414,101 +1271,52 @@ export const DashboardScreen = () => {
                         />
 
                         <View style={styles.chipContainer}>
-                            <Text variant="labelLarge">Période :</Text>
+                            <Text variant="labelLarge">{i18n.t('common.period')} :</Text>
                             <View style={styles.row}>
                                 <Button
                                     mode={goal.period === 'monthly' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, period: 'monthly' })}
                                     style={styles.chip}
-                                >Mensuel</Button>
+                                >{i18n.t('financial.monthly')}</Button>
                                 <Button
                                     mode={goal.period === 'yearly' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, period: 'yearly' })}
                                     style={styles.chip}
-                                >Annuel</Button>
+                                >{i18n.t('financial.yearly')}</Button>
                             </View>
                         </View>
 
                         <View style={styles.chipContainer}>
-                            <Text variant="labelLarge">Basé sur :</Text>
+                            <Text variant="labelLarge">{i18n.t('common.basedOn')} :</Text>
                             <View style={styles.row}>
                                 <Button
                                     mode={goal.type === 'revenue' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, type: 'revenue' })}
                                     style={styles.chip}
-                                >Recettes</Button>
+                                >{i18n.t('dashboard.goal.revenue')}</Button>
                                 <Button
                                     mode={goal.type === 'profit' ? 'contained' : 'outlined'}
                                     onPress={() => updateGoal({ ...goal, type: 'profit' })}
                                     style={styles.chip}
-                                >Bénéfice</Button>
+                                >{i18n.t('dashboard.goal.profit')}</Button>
                             </View>
                         </View>
 
                         <View style={[styles.row, { justifyContent: 'flex-end', marginTop: 20 }]}>
-                            <Button onPress={() => setIsEditingGoal(false)}>Annuler</Button>
+                            <Button onPress={() => setIsEditingGoal(false)}>{i18n.t('common.cancel')}</Button>
                             <Button mode="contained" onPress={() => {
                                 updateGoal({ ...goal, amount: parseInt(goalAmount) || 0 });
                                 setIsEditingGoal(false);
-                            }}>Enregistrer</Button>
+                            }}>{i18n.t('common.save')}</Button>
                         </View>
                     </View>
                 </Modal>
 
                 {/* Capital Initial Modal */}
-                <Modal
-                    visible={isEditingCapital}
-                    onDismiss={() => setIsEditingCapital(false)}
-                    contentContainerStyle={styles.goalOverlay}
-                >
-                    <View style={styles.goalModal}>
-                        <Text variant="titleLarge" style={styles.modalTitle}>{i18n.t('financial.initialCapital')}</Text>
-                        <Text variant="bodySmall" style={{ textAlign: 'center', color: Colors.textSecondary, marginBottom: 20 }}>
-                            Définissez le montant du capital restant de l'exercice précédent pour l'inclure dans vos calculs financiers.
-                        </Text>
-
-                        <TextInput
-                            label="Montant du Capital (MAD)"
-                            value={capitalValue}
-                            onChangeText={setCapitalValue}
-                            keyboardType="numeric"
-                            mode="outlined"
-                            style={styles.modalInput}
-                            outlineColor={Colors.secondary}
-                            activeOutlineColor={Colors.secondary}
-                            left={<TextInput.Icon icon="cash" color={Colors.secondary} />}
-                        />
-
-                        <View style={{ flexDirection: 'row', gap: 10 }}>
-                            <Button
-                                mode="outlined"
-                                onPress={() => setIsEditingCapital(false)}
-                                style={{ flex: 1 }}
-                                textColor={Colors.textSecondary}
-                            >
-                                Annuler
-                            </Button>
-                            <Button
-                                mode="contained"
-                                onPress={handleUpdateCapital}
-                                style={{ flex: 1, backgroundColor: Colors.secondary }}
-                            >
-                                Enregistrer
-                            </Button>
-                        </View>
-
-                        <TouchableOpacity
-                            style={{ marginTop: 20, alignItems: 'center' }}
-                            onPress={() => {
-                                setCapitalValue('0');
-                                updateInitialCapital(0);
-                                setIsEditingCapital(false);
-                            }}
-                        >
-                            <Text style={{ color: Colors.error, fontSize: 13, textDecorationLine: 'underline' }}>Réinitialiser à zéro</Text>
-                        </TouchableOpacity>
-                    </View>
-                </Modal>
+                <CapitalInitialModal
+                    visible={isCapitalModalVisible}
+                    onDismiss={() => setIsCapitalModalVisible(false)}
+                />
 
                 {/* Goal Success Modal */}
                 <Modal
@@ -1523,11 +1331,11 @@ export const DashboardScreen = () => {
                             </View>
                         </View>
                         
-                        <Text variant="headlineSmall" style={{ fontWeight: 'bold', textAlign: 'center', marginTop: 25, color: '#1E293B' }}>Félicitations !</Text>
-                        <Text variant="titleMedium" style={{ fontWeight: '600', textAlign: 'center', color: Colors.success, marginBottom: 10 }}>Objectif Atteint à 100%</Text>
+                        <Text variant="headlineSmall" style={{ fontWeight: 'bold', textAlign: 'center', marginTop: 25, color: '#1E293B' }}>{i18n.t('dashboard.goal.successTitle')}</Text>
+                        <Text variant="titleMedium" style={{ fontWeight: '600', textAlign: 'center', color: Colors.success, marginBottom: 10 }}>{i18n.t('dashboard.goal.successSubtitle')}</Text>
                         
                         <Text variant="bodyMedium" style={{ textAlign: 'center', color: Colors.textSecondary, marginBottom: 25, lineHeight: 22 }}>
-                            Superbe travail ! Vous avez atteint votre objectif financier. Souhaitez-vous en définir un nouveau pour continuer à progresser ?
+                            {i18n.t('dashboard.goal.successMessage')}
                         </Text>
 
                         <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -1537,7 +1345,7 @@ export const DashboardScreen = () => {
                                 style={{ flex: 1, borderColor: Colors.border }}
                                 textColor={Colors.textSecondary}
                             >
-                                Plus tard
+                                {i18n.t('common.later')}
                             </Button>
                             <Button
                                 mode="contained"
@@ -1548,7 +1356,7 @@ export const DashboardScreen = () => {
                                 style={{ flex: 1, backgroundColor: Colors.success }}
                                 icon="plus-circle"
                             >
-                                Nouveau
+                                {i18n.t('common.new')}
                             </Button>
                         </View>
                     </View>
@@ -1564,10 +1372,9 @@ export const DashboardScreen = () => {
                         <View style={{ backgroundColor: Colors.success + '15', padding: 20, borderRadius: 40, marginBottom: 15 }}>
                             <MaterialCommunityIcons name="help-circle-outline" size={40} color={Colors.success} />
                         </View>
-                        <Text variant="headlineSmall" style={{ fontWeight: 'bold', marginBottom: 10, textAlign: 'center' }}>Confirmer la génération</Text>
+                        <Text variant="headlineSmall" style={{ fontWeight: 'bold', marginBottom: 10, textAlign: 'center' }}>{i18n.t('dashboard.confirmGeneration')}</Text>
                         <Text variant="bodyMedium" style={{ textAlign: 'center', color: Colors.textSecondary, marginBottom: 25, lineHeight: 22 }}>
-                            Vous êtes sur le point de générer <Text style={{ fontWeight: 'bold', color: Colors.primary }}>{filteredAptsForBulk.length}</Text> reçus pour la période actuelle. 
-                            Ces appartements seront également marqués comme payés.
+                            {i18n.t('dashboard.confirmBulkMessage', { count: filteredAptsForBulk.length })}
                         </Text>
                         
                         <View style={{ flexDirection: 'row', gap: 10, width: '100%' }}>
@@ -1579,14 +1386,14 @@ export const DashboardScreen = () => {
                                 }} 
                                 style={{ flex: 1 }}
                             >
-                                Retour
+                                {i18n.t('common.back')}
                             </Button>
                             <Button 
                                 mode="contained" 
                                 onPress={confirmGenerateBulkReceipts} 
                                 style={{ flex: 1, backgroundColor: Colors.success }}
                             >
-                                Confirmer
+                                {i18n.t('common.confirm')}
                             </Button>
                         </View>
                     </View>
@@ -1600,39 +1407,6 @@ export const DashboardScreen = () => {
                 />
             </Portal >
         </View >
-    );
-};
-
-const QuickAction = ({ icon, label, color, count, hideCount, onPress, width, isMobile }: any) => {
-    return (
-        <View style={[
-            styles.quickAction, 
-            width ? { width } : (!isMobile && { flex: 0, width: '31%', minWidth: 200 }), 
-            !isMobile && { marginBottom: 0 }
-        ]}>
-            <InteractiveCard
-                onPress={onPress}
-                style={[styles.quickActionSurface, isMobile ? { padding: 8 } : { padding: 20 }]}
-                elevation={2}
-                glowColor={color}
-            >
-                {icon && (
-                    <View style={[
-                        styles.quickIcon,
-                        { backgroundColor: color + '15' },
-                        isMobile && { width: 34, height: 34, borderRadius: 10, marginRight: 8 }
-                    ]}>
-                        <MaterialCommunityIcons name={icon as any} size={isMobile ? 18 : 26} color={color} />
-                    </View>
-                )}
-                <View style={{ flex: 1, justifyContent: 'center', alignItems: !icon ? 'center' : 'flex-start' }}>
-                    <Text variant={isMobile ? "bodySmall" : "titleSmall"} style={{ fontWeight: 'bold', fontSize: isMobile ? 10 : undefined }} numberOfLines={1}>{label}</Text>
-                    {!hideCount && (
-                        <Text style={{ color: Colors.textSecondary, fontSize: isMobile ? 9 : 11 }} numberOfLines={1}>{count}</Text>
-                    )}
-                </View>
-            </InteractiveCard>
-        </View>
     );
 };
 
@@ -1661,31 +1435,31 @@ const styles = StyleSheet.create({
     activeTabText: { color: 'white' },
     modalActions: { flexDirection: 'row', gap: 12, marginTop: 25, alignItems: 'center' },
     flexBtn: { flex: 2 },
-    headerBackground: { position: 'absolute', top: 0, left: 0, right: 0, height: 180, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 },
-    header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 25, paddingTop: 10, paddingBottom: 20 },
     greeting: { color: 'white', fontWeight: 'bold' },
     subtitle: { color: 'rgba(255,255,255,0.8)' },
     avatar: { backgroundColor: 'white' },
     scrollContent: { paddingBottom: 100 },
-    metricsContainer: { paddingHorizontal: 20, marginTop: 10 },
-    summaryCard: { backgroundColor: 'white', borderRadius: 24, padding: 20, elevation: 5 },
-    summaryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-    summaryTitle: { fontWeight: 'bold', color: Colors.textPrimary, fontSize: 16 },
-    summaryStats: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center' },
-    statItem: { alignItems: 'center', flex: 1 },
-    webStatItem: { 
-        flex: 1, 
-        flexDirection: 'row', 
-        alignItems: 'center', 
+    metricsContainer: { paddingHorizontal: 16, marginTop: 4 },
+    summaryCard: { backgroundColor: 'white', borderRadius: 16, padding: 12, elevation: 5 },
+    summaryHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+    summaryTitle: { fontWeight: 'bold', color: Colors.textPrimary, fontSize: 15 },
+    summaryStats: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 4 },
+    statItem: { alignItems: 'center', flex: 1, minWidth: 0, paddingHorizontal: 2 },
+    webStatItem: {
+        flex: 1,
+        minWidth: 0,
+        flexDirection: 'row',
+        alignItems: 'center',
         justifyContent: 'flex-start',
-        maxWidth: 300, // Limit width on PC
+        paddingHorizontal: 4,
     },
-    statIconBox: { width: 56, height: 56, borderRadius: 16, justifyContent: 'center', alignItems: 'center' },
-    statLabel: { color: Colors.textSecondary, fontSize: 12, marginBottom: 4 },
-    statValue: { fontSize: 18, fontWeight: 'bold', color: Colors.primary },
+    statIconBox: { width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center', flexShrink: 0 },
+    statTextCol: { flex: 1, minWidth: 0, marginLeft: 8 },
+    statLabel: { color: Colors.textSecondary, fontSize: 10, marginBottom: 2 },
+    statValue: { fontSize: 16, fontWeight: 'bold', color: Colors.primary, width: '100%' },
     statSub: { fontSize: 10, marginTop: 2 },
-    dividerVertical: { width: 1, height: 40, backgroundColor: '#EEE' },
-    webDividerVertical: { width: 1, height: 60, backgroundColor: '#F0F0F0' },
+    dividerVertical: { width: 1, height: 32, backgroundColor: '#EEE', flexShrink: 0 },
+    webDividerVertical: { width: 1, height: 36, backgroundColor: '#F0F0F0', flexShrink: 0 },
     section: { marginTop: 25, paddingHorizontal: 20 },
     sectionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
     sectionTitle: { fontWeight: 'bold', color: Colors.textPrimary },
@@ -2020,17 +1794,86 @@ const styles = StyleSheet.create({
         gap: 20,
         marginHorizontal: 30,
     },
-    headerSearch: {
+    headerRightDesktop: {
         flex: 1,
-        maxWidth: 400,
-        backgroundColor: 'rgba(255,255,255,0.15)',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: 12,
+        minWidth: 0,
+        width: '100%',
+    },
+    headerSearchWrap: {
+        flex: 1,
+        minWidth: 200,
+        maxWidth: 420,
+        position: 'relative',
+        zIndex: 50,
+    },
+    headerSearch: {
+        width: '100%',
+        backgroundColor: 'rgba(255,255,255,0.16)',
         borderRadius: 12,
-        height: 40,
+        height: 42,
         elevation: 0,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.25)',
+    },
+    headerSearchInput: {
+        fontSize: 14,
+        minHeight: 0,
+        color: 'white',
+        paddingVertical: 0,
+        alignSelf: 'center',
+    },
+    headerMetricsRowDesktop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        flexShrink: 0,
+    },
+    headerIconCluster: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
+        flexShrink: 0,
+    },
+    headerIconBtn: {
+        margin: 0,
+    },
+    headerAvatarBtn: {
+        marginLeft: 4,
+    },
+    capitalNavBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: 'rgba(255,255,255,0.16)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        paddingHorizontal: 10,
+        paddingVertical: 7,
+        borderRadius: 12,
+        maxWidth: 220,
+    },
+    capitalNavBtnText: {
+        color: 'white',
+        fontSize: 11,
+        fontWeight: '700',
+        flexShrink: 1,
+    },
+    capitalNavBtnAmount: {
+        color: 'rgba(255,255,255,0.9)',
+        fontSize: 11,
+        fontWeight: '600',
     },
     headerMetricsRow: {
         flexDirection: 'row',
         gap: 12,
+        justifyContent: 'center',
+        alignItems: 'center',
+        width: '100%',
+        flexWrap: 'wrap',
     },
     headerMetricBadge: {
         flexDirection: 'row',
@@ -2053,15 +1896,19 @@ const styles = StyleSheet.create({
     },
     searchResultsBox: {
         position: 'absolute',
-        width: 400,
+        top: 48,
+        left: 0,
+        right: 0,
+        width: '100%',
+        minWidth: 280,
         backgroundColor: 'white',
-        borderRadius: 15,
-        elevation: 10,
+        borderRadius: 14,
+        elevation: 12,
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.1,
-        shadowRadius: 10,
-        zIndex: 1000000,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.18,
+        shadowRadius: 12,
+        zIndex: 100,
         overflow: 'hidden',
     },
     searchResultItem: {

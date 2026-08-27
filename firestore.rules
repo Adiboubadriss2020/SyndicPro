@@ -1,12 +1,11 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Helper functions
+
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
     function isOwner(resourceData) {
       return isAuthenticated() && resourceData.ownerId == request.auth.uid;
     }
@@ -15,23 +14,130 @@ service cloud.firestore {
       return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
     }
 
-    // User Profile Rules
-    match /users/{userId} {
-      allow read, write: if isAuthenticated() && request.auth.uid == userId;
+    function ownershipUnchanged() {
+      return request.resource.data.ownerId == resource.data.ownerId;
     }
 
-    // Generic Rules for all ownership-based collections
-    match /{collectionName}/{docId} {
-      // Allow list/get if the user is the owner
+    function isSeller() {
+      return isAuthenticated()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'oubadrissadib55@gmail.com';
+    }
+
+    function myPlan() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // FAIL CLOSED: missing max → 0 (blocked). max < 0 → unlimited.
+    function underCap(maxField, countField) {
+      let p = myPlan();
+      let max = p.get(maxField, 0);
+      let count = p.get(countField, 0);
+      return max < 0 || count < max;
+    }
+
+    function planFieldsUnchanged() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.get('role', before.get('role', 'client')) == before.get('role', 'client')
+        && after.get('maxResidences', before.get('maxResidences', 0)) == before.get('maxResidences', 0)
+        && after.get('maxBuildings', before.get('maxBuildings', 0)) == before.get('maxBuildings', 0)
+        && after.get('maxApartments', before.get('maxApartments', 0)) == before.get('maxApartments', 0)
+        && after.get('whatsappEnabled', before.get('whatsappEnabled', false)) == before.get('whatsappEnabled', false)
+        && after.get('whatsapp', before.get('whatsapp', false)) == before.get('whatsapp', false);
+    }
+  
+    match /users/{userId} {
+      // Own doc - get by UID or seller reading any single doc
+      allow get: if isAuthenticated()
+        && (request.auth.uid == userId || isSeller());
+      // Seller can list the entire /users collection (needed for listClientAccounts())
+      allow list: if isSeller();
+
+      // Seller may create any client plan. Client may only bootstrap a locked plan (caps 0).
+      allow create: if isSeller()
+        || (
+          isAuthenticated()
+          && request.auth.uid == userId
+          && request.resource.data.get('role', 'client') == 'client'
+          && request.resource.data.get('maxResidences', 0) == 0
+          && request.resource.data.get('maxBuildings', 0) == 0
+          && request.resource.data.get('maxApartments', 0) == 0
+          && request.resource.data.get('whatsappEnabled', false) == false
+        );
+
+      allow update: if isSeller()
+        || (isAuthenticated() && request.auth.uid == userId && planFieldsUnchanged());
+
+      allow delete: if false;
+    }
+
+    match /residences/{docId} {
       allow read: if isOwner(resource.data);
-      
-      // Allow create if the user sets themselves as owner
+      allow create: if isInitialOwner() && (isSeller() || underCap('maxResidences', 'residenceCount'));
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /buildings/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner() && (isSeller() || underCap('maxBuildings', 'buildingCount'));
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /apartments/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner() && (isSeller() || underCap('maxApartments', 'apartmentCount'));
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /payments/{docId} {
+      allow read: if isOwner(resource.data);
       allow create: if isInitialOwner();
-      
-      // Allow update if they are already the owner AND they don't change the ownerId
-      allow update: if isOwner(resource.data) && (request.resource.data.ownerId == request.auth.uid);
-      
-      // Allow delete if they are the owner
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /charges/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner();
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /incidents/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner();
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /services/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner();
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /capitalEntries/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner()
+        && request.resource.data.keys().hasAll(['ownerId', 'amount', 'createdAt'])
+        && request.resource.data.amount is number
+        && request.resource.data.createdAt is string;
+      allow update: if isOwner(resource.data)
+        && ownershipUnchanged()
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.amount is number;
+      allow delete: if isOwner(resource.data);
+    }
+
+    match /{collectionName}/{docId} {
+      allow read: if isOwner(resource.data);
+      allow create: if isInitialOwner();
+      allow update: if isOwner(resource.data) && ownershipUnchanged();
       allow delete: if isOwner(resource.data);
     }
   }

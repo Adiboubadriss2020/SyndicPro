@@ -20,12 +20,12 @@ export const LoginScreen = ({ navigation }: any) => {
         if (email && password) {
             navigation.replace('Main');
         } else {
-            Alert.alert('Error', 'Please enter email and password (admin@syndicpro.ma / password123)');
+            Alert.alert('Error', 'Please enter email and password (admin@syndikna.ma / password123)');
         }
     };
 
     const fillMock = () => {
-        setEmail('admin@syndicpro.ma');
+        setEmail('admin@syndikna.ma');
         setPassword('password123');
     }
 
@@ -33,7 +33,7 @@ export const LoginScreen = ({ navigation }: any) => {
         <View style={styles.container}>
             {/* Background Gradient */}
             <LinearGradient
-                colors={['#1A237E', '#0D47A1', '#42A5F5']}
+                colors={['#153D6D', '#0D2A4D', '#42A5F5']}
                 style={StyleSheet.absoluteFillObject}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
@@ -48,7 +48,7 @@ export const LoginScreen = ({ navigation }: any) => {
                         <View style={styles.iconCircle}>
                             <MaterialCommunityIcons name="office-building-cog" size={50} color={Colors.primary} />
                         </View>
-                        <Text variant="displayMedium" style={styles.title}>SyndicPro</Text>
+                        <Text variant="displayMedium" style={styles.title}>Syndikna</Text>
                         <Text variant="bodyLarge" style={styles.subtitle}>Professional Management Suite</Text>
                     </View>
 
@@ -108,7 +108,7 @@ export const LoginScreen = ({ navigation }: any) => {
             </SafeAreaView>
 
             <View style={styles.footer}>
-                <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>Version 1.0.0 • SyndicPro Inc.</Text>
+                <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>Version 1.0.0 • Syndikna Inc.</Text>
             </View>
         </View>
     );

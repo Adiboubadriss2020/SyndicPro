@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from "react";
-import { View, StyleSheet, Animated, Dimensions } from "react-native";
+import { View, StyleSheet, Animated, Image } from "react-native";
 import { Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
-import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Colors } from "../../constants/Colors";
 import { useResponsive } from "../../hooks/useResponsive";
+
+const LOGO_URL = 'https://res.cloudinary.com/df112e0ze/image/upload/v1786463169/syndikna.png';
 
 interface SplashScreenProps {
   navigation: any;
@@ -15,9 +16,8 @@ export const SplashScreen = ({ navigation }: SplashScreenProps) => {
   const { width, isMobile } = useResponsive();
   const logoScale = useRef(new Animated.Value(0)).current;
   const logoOpacity = useRef(new Animated.Value(0)).current;
-  const textOpacity = useRef(new Animated.Value(0)).current;
-  const subtitleOpacity = useRef(new Animated.Value(0)).current;
   const progressWidth = useRef(new Animated.Value(0)).current;
+  const logoSize = isMobile ? 260 : 340;
 
   useEffect(() => {
     startAnimations();
@@ -39,23 +39,6 @@ export const SplashScreen = ({ navigation }: SplashScreenProps) => {
       }),
     ]).start();
 
-    // Text animations with delay
-    setTimeout(() => {
-      Animated.timing(textOpacity, {
-        toValue: 1,
-        duration: 800,
-        useNativeDriver: true,
-      }).start();
-    }, 800);
-
-    setTimeout(() => {
-      Animated.timing(subtitleOpacity, {
-        toValue: 1,
-        duration: 800,
-        useNativeDriver: true,
-      }).start();
-    }, 1200);
-
     // Progress bar animation
     const targetWidth = isMobile ? width * 0.7 : 300;
     setTimeout(() => {
@@ -69,18 +52,18 @@ export const SplashScreen = ({ navigation }: SplashScreenProps) => {
           navigation.replace("Login");
         }, 500);
       });
-    }, 1600);
+    }, 1000);
   };
 
   return (
     <SafeAreaView style={styles.container}>
       <LinearGradient
-        colors={[Colors.primary, Colors.primary + "dd", Colors.primary + "99"]}
+        colors={["#FFFFFF", "#F7F9FC", "#EEF3F8"]}
         style={styles.gradient}
-        locations={[0, 0.6, 1]}
+        locations={[0, 0.55, 1]}
       >
         <View style={styles.content}>
-          {/* Logo Section */}
+          {/* Logo as centered hero brand mark */}
           <Animated.View
             style={[
               styles.logoContainer,
@@ -90,34 +73,11 @@ export const SplashScreen = ({ navigation }: SplashScreenProps) => {
               },
             ]}
           >
-            <View style={styles.logoCircle}>
-              <MaterialCommunityIcons
-                name="office-building"
-                size={isMobile ? 80 : 100}
-                color="#fff"
-              />
-            </View>
-          </Animated.View>
-
-          {/* App Title */}
-          <Animated.View
-            style={[styles.titleContainer, { opacity: textOpacity }]}
-          >
-            <Text variant={isMobile ? "displaySmall" : "displayMedium"} style={styles.appTitle}>
-              SyndicPro
-            </Text>
-          </Animated.View>
-
-          {/* Subtitle */}
-          <Animated.View
-            style={[styles.subtitleContainer, { opacity: subtitleOpacity }]}
-          >
-            <Text variant="headlineSmall" style={styles.appSubtitle}>
-              Gestion Immobilière
-            </Text>
-            <Text variant="titleMedium" style={styles.appTagline}>
-              Intelligente & Moderne
-            </Text>
+            <Image
+              source={{ uri: LOGO_URL }}
+              style={[styles.logoImage, { width: logoSize, height: logoSize }]}
+              resizeMode="contain"
+            />
           </Animated.View>
 
           {/* Progress Bar */}
@@ -138,7 +98,7 @@ export const SplashScreen = ({ navigation }: SplashScreenProps) => {
               Version 1.0.0
             </Text>
             <Text variant="bodySmall" style={styles.copyrightText}>
-              © 2026 SyndicPro
+              © 2026 Syndikna
             </Text>
           </View>
         </View>
@@ -178,54 +138,10 @@ const styles = StyleSheet.create({
   },
   logoContainer: {
     alignItems: "center",
-    marginBottom: 40,
+    marginBottom: 64,
   },
-  logoCircle: {
-    width: 160,
-    height: 160,
-    borderRadius: 80,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    justifyContent: "center",
-    alignItems: "center",
-    borderWidth: 3,
-    borderColor: "rgba(255,255,255,0.3)",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.3,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  titleContainer: {
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  appTitle: {
-    color: "#fff",
-    fontWeight: "bold",
-    textAlign: "center",
-    letterSpacing: 2,
-    textShadowColor: "rgba(0,0,0,0.3)",
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 4,
-  },
-  subtitleContainer: {
-    alignItems: "center",
-    marginBottom: 80,
-  },
-  appSubtitle: {
-    color: "rgba(255,255,255,0.95)",
-    textAlign: "center",
-    fontWeight: "600",
-    marginBottom: 4,
-    textShadowColor: "rgba(0,0,0,0.2)",
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 2,
-  },
-  appTagline: {
-    color: "rgba(255,255,255,0.8)",
-    textAlign: "center",
-    fontWeight: "300",
-    letterSpacing: 1,
+  logoImage: {
+    // width & height set dynamically inline
   },
   progressContainer: {
     alignItems: "center",
@@ -234,23 +150,23 @@ const styles = StyleSheet.create({
   },
   progressBackground: {
     height: 4,
-    backgroundColor: "rgba(255,255,255,0.2)",
+    backgroundColor: Colors.primary + "22",
     borderRadius: 2,
     marginBottom: 16,
     overflow: "hidden",
   },
   progressBar: {
     height: 4,
-    backgroundColor: "#fff",
+    backgroundColor: Colors.primary,
     borderRadius: 2,
-    shadowColor: "#fff",
+    shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
+    shadowOpacity: 0.35,
     shadowRadius: 4,
     elevation: 4,
   },
   loadingText: {
-    color: "rgba(255,255,255,0.8)",
+    color: Colors.textSecondary,
     fontSize: 14,
     letterSpacing: 0.5,
   },
@@ -260,12 +176,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   versionText: {
-    color: "rgba(255,255,255,0.7)",
+    color: Colors.textTertiary,
     fontSize: 12,
     marginBottom: 4,
   },
   copyrightText: {
-    color: "rgba(255,255,255,0.6)",
+    color: Colors.textTertiary,
     fontSize: 12,
   },
   decorativeCircle1: {
@@ -275,7 +191,7 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 60,
-    backgroundColor: "rgba(255,255,255,0.05)",
+    backgroundColor: Colors.primary + "0A",
   },
   decorativeCircle2: {
     position: "absolute",
@@ -284,7 +200,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: "rgba(255,255,255,0.08)",
+    backgroundColor: Colors.primary + "0D",
   },
   decorativeCircle3: {
     position: "absolute",
@@ -293,6 +209,6 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
-    backgroundColor: "rgba(255,255,255,0.06)",
+    backgroundColor: Colors.primary + "0A",
   },
 });

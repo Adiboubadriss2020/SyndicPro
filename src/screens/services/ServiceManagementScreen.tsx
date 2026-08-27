@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/Colors';
 import { useData } from '../../context/DataContext';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ScreenHeader } from '../../components/layout/ScreenHeader';
 import { ExportService } from '../../services/ExportService';
 import i18n from '../../i18n';
 import { DeleteConfirmationDialog } from '../../components/DeleteConfirmationDialog';
@@ -129,20 +129,20 @@ export const ServiceManagementScreen = ({ route, navigation }: any) => {
 
     return (
         <View style={styles.container}>
-            <LinearGradient colors={Colors.gradients.primary as [string, string, ...string[]]} style={styles.headerBG} />
-            <SafeAreaView style={{ flex: 1 }}>
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}><MaterialCommunityIcons name="arrow-left" size={24} color="white" /></TouchableOpacity>
-                    <Text variant="headlineSmall" style={styles.headerTitle}>{isScoped && residence ? residence.name : i18n.t('services.title')}</Text>
+            <ScreenHeader
+                title={isScoped && residence ? residence.name : i18n.t('services.title')}
+                onBack={() => navigation.goBack()}
+                right={
                     <View style={{ flexDirection: 'row' }}>
                         <IconButton icon="file-pdf-box" iconColor="white" onPress={() => handleDownload('PDF')} />
                         <IconButton icon="file-excel" iconColor="white" onPress={() => handleDownload('CSV')} />
                     </View>
-                </View>
-
-                <View style={{ marginBottom: 10, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center' }}>
+                }
+            />
+            <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
+                <View style={{ marginBottom: 10, paddingHorizontal: 20, paddingTop: 12, flexDirection: 'row', alignItems: 'center' }}>
                     {residenceId && (
-                        <Chip selected={isScoped} onPress={() => setIsScoped(!isScoped)} style={{ backgroundColor: isScoped ? 'white' : 'rgba(255,255,255,0.2)' }} textStyle={{ color: isScoped ? Colors.primary : 'white' }} icon={isScoped ? "home-city" : "earth"}>
+                        <Chip selected={isScoped} onPress={() => setIsScoped(!isScoped)} style={{ backgroundColor: isScoped ? Colors.primary + '15' : '#fff' }} textStyle={{ color: isScoped ? Colors.primary : Colors.textSecondary }} icon={isScoped ? "home-city" : "earth"}>
                             {isScoped ? residence?.name : i18n.t('services.allSites')}
                         </Chip>
                     )}
@@ -248,10 +248,6 @@ export const ServiceManagementScreen = ({ route, navigation }: any) => {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F8F9FA' },
-    headerBG: { position: 'absolute', top: 0, left: 0, right: 0, height: 150, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 },
-    header: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    headerTitle: { color: 'white', fontWeight: 'bold', marginLeft: 10, flex: 1 },
-    backBtn: { padding: 8 },
     content: { padding: 20 },
     serviceCard: { backgroundColor: 'white', borderRadius: 20, marginBottom: 20, elevation: 2 },
     serviceHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 15 },

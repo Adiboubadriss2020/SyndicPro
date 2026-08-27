@@ -1,8 +1,10 @@
 export const Colors = {
-    // Primary Brand Colors
-    primary: '#1A237E', // Deep Navy Blue - Trust & Authority
-    primaryLight: '#534BAE',
-    primaryDark: '#000051',
+    // Primary Brand Colors - Syndikna Deep Blue #153D6D
+    primary: '#153D6D',        // Base brand blue
+    primaryLight: '#1E5A9C',   // +25% lighter - buttons, highlights
+    primaryLighter: '#2878CC', // +45% lighter - hover states, chips
+    primaryDark: '#0D2A4D',    // -20% darker - pressed states, headers
+    primaryDarker: '#071828',  // -40% darker - deep shadows
 
     // Secondary Brand Colors
     secondary: '#2E7D32', // Emerald Green - Growth
@@ -10,8 +12,8 @@ export const Colors = {
     secondaryDark: '#005005',
 
     // Accents
-    accent: '#455A64', // Slate Gray
-    gold: '#FFC107', // For premium badges/highlights
+    accent: '#1E5A9C',    // Matches primaryLight for cohesion
+    gold: '#FFC107',      // For premium badges/highlights
 
     // Semantic Colors
     success: '#4CAF50',
@@ -31,7 +33,8 @@ export const Colors = {
 
     // Gradients (Array formats for LinearGradient)
     gradients: {
-        primary: ['#1A237E', '#283593'],
+        primary: ['#153D6D', '#1E5A9C'],   // Base → light
+        primaryDeep: ['#0D2A4D', '#153D6D'], // Darker → base
         secondary: ['#2E7D32', '#43A047'],
         surface: ['#FFFFFF', '#F5F5F5'],
         gold: ['#FFC107', '#FFD54F'],

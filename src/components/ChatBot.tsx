@@ -27,7 +27,7 @@ export const ChatBot = () => {
     const [input, setInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [messages, setMessages] = useState<ChatMessage[]>([
-        { role: 'assistant', content: "Bonjour ! Je suis l'assistant SyndicPro. Je peux vous aider à naviguer, générer des rapports ou répondre à vos questions. Que souhaitez-vous faire ?" }
+        { role: 'assistant', content: "Bonjour ! Je suis l'assistant Syndikna. Je peux vous aider à naviguer, générer des rapports ou répondre à vos questions. Que souhaitez-vous faire ?" }
     ]);
     const scrollViewRef = useRef<ScrollView>(null);
     // const navigation = useNavigation(); // Removed in favor of global ref
@@ -301,7 +301,7 @@ export const ChatBot = () => {
             ]}
         >
             <View style={styles.header}>
-                <Text style={styles.headerTitle}>Assistant SyndicPro</Text>
+                <Text style={styles.headerTitle}>Assistant Syndikna</Text>
                 <TouchableOpacity onPress={toggleChat}>
                     <MaterialCommunityIcons name="close" size={24} color="white" />
                 </TouchableOpacity>

@@ -20,9 +20,9 @@ export const WhatsAppSendTest = () => {
     const { isMobile } = useResponsive();
     const [msgType, setMsgType] = useState<'text' | 'image'>('text');
     const [phone, setPhone] = useState('');
-    const [text, setText] = useState('Bonjour de SyndicPro ! Ceci est un test de message simple. 👋');
+    const [text, setText] = useState('Bonjour de Syndikna ! Ceci est un test de message simple. 👋');
     const [imageUrl, setImageUrl] = useState('https://picsum.photos/800/600');
-    const [caption, setCaption] = useState('Image de test SyndicPro 🚀');
+    const [caption, setCaption] = useState('Image de test Syndikna 🚀');
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState<any>(null);
 

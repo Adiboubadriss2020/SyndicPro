@@ -11,7 +11,7 @@ const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
 
 const GUIDE_STEPS = [
     {
-        title: "Bienvenue sur SyndicPro 🚀",
+        title: "Bienvenue sur Syndikna 🚀",
         description: "Votre solution complète pour la gestion de copropriété. Ce guide vous aidera à maîtriser l'application en quelques étapes.",
         icon: "hand-wave",
         color: "#6366F1",

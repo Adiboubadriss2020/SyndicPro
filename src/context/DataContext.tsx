@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useMemo } from "react";
+import { Alert } from "react-native";
 import {
   Residence,
   Building,
@@ -15,12 +16,15 @@ import {
   FinancialGoalPref,
   TargetType,
   PaymentMethod,
+  CapitalEntry,
 } from "../types";
 
 export type FinancialGoal = FinancialGoalPref;
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import i18n from "../i18n";
 import { db } from "../config/firebase";
+import { useLanguage } from "./LanguageContext";
 import { 
   collection, 
   doc, 
@@ -32,9 +36,21 @@ import {
   where,
   setDoc,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  getDoc,
+  getDocFromServer,
+  increment,
 } from "firebase/firestore";
 import { useAuth } from "./AuthContext";
+import { sumCapitalEntries } from "../utils/capitalEntries";
+import { canAddMore, isSellerAdmin, isWhatsAppOn, quotaErrorMessage, resolveAccountQuota, effectiveRole } from "../utils/sellerAdmin";
+import {
+  isPaymentLateCurrentMonth as isPaymentLate,
+  isPaymentTooLate,
+  getUnitFocusStatus,
+  hasPastArrears,
+  withDefaultContractDates,
+} from "../utils/paymentHelper";
 
 import {
   Residences as InitialResidences,
@@ -52,12 +68,12 @@ import {
 const generateExpectedPayments = (apartment: Apartment): Payment[] => {
   const payments: Payment[] = [];
   const currentDate = new Date();
+  const apt = withDefaultContractDates(apartment);
 
-  // If no contract dates, we can't safely generate expected payments
-  if (!apartment.contractStartDate) return [];
+  if (!apt.contractStartDate) return [];
 
-  const contractStart = new Date(apartment.contractStartDate);
-  const contractEnd = apartment.contractEndDate ? new Date(apartment.contractEndDate) : null;
+  const contractStart = new Date(apt.contractStartDate);
+  const contractEnd = apt.contractEndDate ? new Date(apt.contractEndDate) : null;
 
   if (isNaN(contractStart.getTime())) return [];
 
@@ -91,29 +107,27 @@ const generateExpectedPayments = (apartment: Apartment): Payment[] => {
 
     // Filter: Is this payment date within contract?
     if (paymentDateObj < contractStart) continue;
-    if (contractEnd && paymentDateObj > contractEnd) break;
+    if (contractEnd && !isNaN(contractEnd.getTime()) && paymentDateObj > contractEnd) break;
 
     // Stop if we've gone more than 6 months into the future
     const monthsDiff = (year - currentYear) * 12 + (monthIndex - currentMonth);
     if (monthsDiff > 6) break;
 
-    if (apartment.paymentFrequency === "Monthly") {
+    if (apt.paymentFrequency === "Monthly") {
       payments.push({
-        id: `expected-${apartment.id}-${year}-${monthIndex}`,
-        apartmentId: apartment.id,
-        amount: apartment.monthlyFee,
+        id: `expected-${apt.id}-${year}-${monthIndex}`,
+        apartmentId: apt.id,
+        amount: apt.monthlyFee,
         period: `${months[monthIndex]} ${year}`,
         date: paymentDateStr,
         status: "Expected",
         type: "Monthly",
       });
-    } else if (apartment.paymentFrequency === "Yearly" && i === 0) {
-      // For Yearly, we check if the current year (start of contract year) is valid
-      // Usually yearly is paid at the start of contract year
+    } else if (apt.paymentFrequency === "Yearly" && i === 0) {
       payments.push({
-        id: `expected-${apartment.id}-${year}`,
-        apartmentId: apartment.id,
-        amount: apartment.yearlyFee,
+        id: `expected-${apt.id}-${year}`,
+        apartmentId: apt.id,
+        amount: apt.yearlyFee,
         period: year.toString(),
         date: paymentDateStr,
         status: "Expected",
@@ -125,36 +139,27 @@ const generateExpectedPayments = (apartment: Apartment): Payment[] => {
   return payments;
 };
 
-// Helper to check if a date is within apartment's contract period
 export const isDateWithinContract = (dateStr: string, apartment: Apartment): boolean => {
-  if (!apartment.contractStartDate) return false;
+  const apt = withDefaultContractDates(apartment);
+  if (!apt.contractStartDate) return false;
   const date = new Date(dateStr);
-  const start = new Date(apartment.contractStartDate);
-  const end = apartment.contractEndDate ? new Date(apartment.contractEndDate) : null;
+  const start = new Date(apt.contractStartDate);
+  const end = apt.contractEndDate ? new Date(apt.contractEndDate) : null;
 
   if (isNaN(date.getTime()) || isNaN(start.getTime())) return false;
 
   if (date < start) return false;
-  if (end && date > end) return false;
+  if (end && !isNaN(end.getTime()) && date > end) return false;
 
   return true;
 };
 
-// Helper function to check if payment is late (Exported for UI consistency)
-export const isPaymentLate = (payment: Payment): boolean => {
-  if (payment.status !== "Expected" && payment.status !== "Unpaid" && payment.status !== "Late") return false;
-
-  const paymentDate = new Date(payment.date);
-  const currentDate = new Date();
-
-  // Reset time part for accurate day comparison
-  paymentDate.setHours(0, 0, 0, 0);
-  currentDate.setHours(0, 0, 0, 0);
-
-  const diffTime = currentDate.getTime() - paymentDate.getTime();
-  const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-
-  return diffDays >= 3;
+// Unit lists should use getUnitFocusStatus. isPaymentLate = current-month overdue installment only.
+export {
+  isPaymentLate,
+  isPaymentTooLate,
+  getUnitFocusStatus,
+  hasPastArrears,
 };
 
 interface DataContextType {
@@ -167,7 +172,19 @@ interface DataContextType {
   incidents: Incident[];
   financials: FinancialSummary;
   userProfile: UserProfile | null;
+  /** Optimistic local patch (e.g. photoURL) until onSnapshot confirms */
+  patchUserProfileLocal: (partial: Partial<UserProfile>) => void;
+  /** True while signed-in and waiting for first users/{uid} snapshot */
+  profileLoading: boolean;
+  /** Set when profile read/create fails (e.g. permission-denied) */
+  profileError: string | null;
+  /** Sum of all capital entries (used in financials) */
   initialCapital: number;
+  capitalEntries: CapitalEntry[];
+  addCapitalEntry: (amount: number, note?: string) => Promise<void>;
+  updateCapitalEntry: (id: string, amount: number, note?: string) => Promise<void>;
+  deleteCapitalEntry: (id: string) => Promise<void>;
+  /** @deprecated Prefer addCapitalEntry - kept for migration / simple overwrite */
   updateInitialCapital: (amount: number) => Promise<void>;
 
   // CRUD Operations
@@ -253,6 +270,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
   const [charges, setCharges] = useState<Charge[]>(user ? [] : InitialCharges);
   const [incidents, setIncidents] = useState<Incident[]>(user ? [] : InitialIncidents);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [capitalEntries, setCapitalEntries] = useState<CapitalEntry[]>([]);
+  const capitalMigratedRef = React.useRef(false);
+  const profileResolvedRef = React.useRef(false);
 
   // Computed / Shared states (backed by userProfile if logged in)
   const [goal, setGoal] = useState<FinancialGoal>(userProfile?.financialGoal || {
@@ -261,25 +283,32 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     type: 'revenue'
   });
   const [includeRent, setIncludeRentState] = useState(userProfile?.includeRent ?? true);
-  const [initialCapital, setInitialCapital] = useState(userProfile?.initialCapital ?? 0);
+  const [initialCapitalLegacy, setInitialCapitalLegacy] = useState(userProfile?.initialCapital ?? 0);
   const [allowPDFForLate, setAllowPDFForLateState] = useState(userProfile?.allowPDFForLate ?? false);
   const [lastNotificationSeenAt, setLastNotificationSeenAtState] = useState<string>(userProfile?.lastNotificationSeenAt || new Date().toISOString());
-  const [language, setLanguage] = useState(userProfile?.language || i18n.locale);
+  const { language, changeLanguage, setLanguageLocally } = useLanguage();
+
+  // Live total: sum of capital entries (fallback to legacy profile field)
+  const initialCapital = useMemo(() => {
+    if (capitalEntries.length > 0) return sumCapitalEntries(capitalEntries);
+    return initialCapitalLegacy;
+  }, [capitalEntries, initialCapitalLegacy]);
 
   // Sync internal state when userProfile loads
   React.useEffect(() => {
     if (userProfile) {
       setGoal(userProfile.financialGoal);
       setIncludeRentState(userProfile.includeRent);
-      setInitialCapital(userProfile.initialCapital ?? 0);
+      setInitialCapitalLegacy(userProfile.initialCapital ?? 0);
       setAllowPDFForLateState(userProfile.allowPDFForLate ?? false);
       setLastNotificationSeenAtState(userProfile.lastNotificationSeenAt);
-      if (userProfile.language && userProfile.language !== language) {
-        setLanguage(userProfile.language);
-        i18n.locale = userProfile.language;
-      }
+      // Account-isolated language: use account's saved language or default to 'fr'
+      const accountLang = userProfile.language || 'fr';
+      setLanguageLocally(accountLang);
+    } else if (!user) {
+      setLanguageLocally('fr');
     }
-  }, [userProfile]);
+  }, [userProfile, user]);
 
   // Firestore Synchronization
   React.useEffect(() => {
@@ -291,28 +320,206 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
       setCharges(InitialCharges);
       setIncidents(InitialIncidents);
       setUserProfile(null);
+      setProfileLoading(false);
+      setProfileError(null);
+      setCapitalEntries([]);
+      capitalMigratedRef.current = false;
+      profileResolvedRef.current = false;
       return;
     }
 
-    // Subscribe to User Profile
-    const unsubUser = onSnapshot(doc(db, "users", user.uid), (doc) => {
-      if (doc.exists()) {
-        setUserProfile({ uid: doc.id, ...doc.data() } as UserProfile);
+    capitalMigratedRef.current = false;
+    profileResolvedRef.current = false;
+    setUserProfile(null);
+    setProfileError(null);
+    setProfileLoading(true);
+
+    const userRef = doc(db, "users", user.uid);
+
+    const buildFallbackProfile = (): UserProfile => {
+      const email = user.email || "";
+      const seller = isSellerAdmin(email);
+      return {
+        uid: user.uid,
+        email,
+        displayName: user.displayName || "",
+        photoURL: user.photoURL || undefined,
+        role: seller ? "sellerAdmin" : "client",
+        language: i18n.locale,
+        includeRent: true,
+        allowPDFForLate: false,
+        financialGoal: { amount: 10000, period: "monthly", type: "revenue" },
+        lastNotificationSeenAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+        maxResidences: seller ? -1 : 0,
+        maxBuildings: seller ? -1 : 0,
+        maxApartments: seller ? -1 : 0,
+        whatsappEnabled: seller ? true : false,
+      };
+    };
+
+    const markProfileResolved = (profile: UserProfile, errMsg: string | null = null) => {
+      profileResolvedRef.current = true;
+      setUserProfile(profile);
+      setProfileError(errMsg);
+      setProfileLoading(false);
+    };
+
+    const firestoreErrMessage = (err: any): string => {
+      const code = String(err?.code || "");
+      const msg = String(err?.message || "");
+      if (code === "permission-denied" || /permission/i.test(msg)) {
+        return "Accès profil refusé - règles Firestore. Demandez à l'admin de déployer : npm run deploy:rules";
+      }
+      if (code === "unavailable" || /offline|network/i.test(msg)) {
+        return "Profil inaccessible (réseau). Vérifiez la connexion.";
+      }
+      return "Impossible de charger le profil. Réessayez ou reconnectez-vous.";
+    };
+
+    const applyUserDoc = (docSnap: { id: string; exists: () => boolean; data: () => any }) => {
+      if (!docSnap.exists()) return false;
+      const raw = docSnap.data() as Record<string, unknown>;
+      const role = effectiveRole(
+        typeof raw.role === "string" ? raw.role : null,
+        user.email
+      );
+      const quotaOpts = { role, email: user.email };
+      const whatsappEnabled = isWhatsAppOn({
+        whatsappEnabled: raw.whatsappEnabled,
+        whatsapp: (raw as any).whatsapp,
+        email: (raw.email as string) || user.email,
+        role,
+      }, user.email);
+      markProfileResolved({
+        uid: docSnap.id,
+        ...raw,
+        email: (raw.email as string) || user.email || "",
+        displayName:
+          (raw.displayName as string) || user.displayName || "",
+        photoURL:
+          (raw.photoURL as string) || user.photoURL || undefined,
+        role,
+        maxResidences: resolveAccountQuota(raw.maxResidences, quotaOpts),
+        maxBuildings: resolveAccountQuota(raw.maxBuildings, quotaOpts),
+        maxApartments: resolveAccountQuota(raw.maxApartments, quotaOpts),
+        whatsappEnabled,
+      } as UserProfile);
+      return true;
+    };
+
+    const bootstrapMissingProfile = async () => {
+      const initialProfile = buildFallbackProfile();
+      // Install local profile immediately so create UI is never stuck forever
+      markProfileResolved(initialProfile);
+      try {
+        await setDoc(userRef, initialProfile, { merge: true });
+      } catch (e: any) {
+        console.warn("Profile bootstrap setDoc failed", e);
+        markProfileResolved(initialProfile, firestoreErrMessage(e));
+      }
+    };
+
+    const handleProfileListenError = (err: any) => {
+      console.warn("User profile snapshot error", err);
+      const msg = firestoreErrMessage(err);
+      // Always clear loading + install fallback so assertQuota is not stuck
+      markProfileResolved(buildFallbackProfile(), msg);
+      Alert.alert("Compte", msg);
+    };
+
+    const unsubUser = onSnapshot(
+      userRef,
+      { includeMetadataChanges: true },
+      (docSnap) => {
+        if (docSnap.exists()) {
+          applyUserDoc(docSnap);
+        } else {
+          // Missing users/{uid} (Auth-only account or failed seller write)
+          void bootstrapMissingProfile();
+        }
+      },
+      handleProfileListenError
+    );
+
+    // Prefer server, then cache - never leave loading hanging on network blips
+    getDocFromServer(userRef)
+      .then((snap) => {
+        if (snap.exists()) applyUserDoc(snap);
+        else if (!profileResolvedRef.current) void bootstrapMissingProfile();
+      })
+      .catch(async (err) => {
+        try {
+          const cached = await getDoc(userRef);
+          if (cached.exists()) {
+            applyUserDoc(cached);
+            return;
+          }
+        } catch {
+          /* fall through */
+        }
+        if (!profileResolvedRef.current) {
+          const msg = firestoreErrMessage(err);
+          // Don't Alert here if snapshot may still succeed; timeout / listener will settle
+          console.warn("getDocFromServer profile failed", err);
+          if (String(err?.code) === "permission-denied" || /permission/i.test(String(err?.message))) {
+            markProfileResolved(buildFallbackProfile(), msg);
+            Alert.alert("Compte", msg);
+          }
+        }
+      });
+
+    // Hard stop: never leave profileLoading true for more than ~8s
+    const loadingWatchdog = setTimeout(() => {
+      if (!profileResolvedRef.current) {
+        console.warn("Profile loading watchdog fired");
+        markProfileResolved(
+          buildFallbackProfile(),
+          "Délai dépassé pour le chargement du profil. Réessayez ou reconnectez-vous."
+        );
+      }
+    }, 8000);
+
+    // Capital entries (initial capital history)
+    const qCapital = query(collection(db, "capitalEntries"), where("ownerId", "==", user.uid));
+    const unsubCapital = onSnapshot(qCapital, async (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as CapitalEntry));
+      setCapitalEntries(list);
+
+      // One-time migrate legacy users.initialCapital into entries collection
+      if (!capitalMigratedRef.current && list.length === 0) {
+        capitalMigratedRef.current = true;
+        try {
+          const profileSnap = await getDoc(doc(db, "users", user.uid));
+          const legacy = (profileSnap.data() as any)?.initialCapital;
+          if (typeof legacy === "number" && legacy !== 0) {
+            const past = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+            await addDoc(collection(db, "capitalEntries"), {
+              ownerId: user.uid,
+              amount: legacy,
+              createdAt: past,
+              updatedAt: past,
+              note: "Migrated legacy capital",
+            });
+          }
+        } catch (e) {
+          console.warn("Capital migration skipped", e);
+        }
       } else {
-        // Initialize user profile if missing
-        const initialProfile: UserProfile = {
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || '',
-          role: 'admin',
-          language: i18n.locale,
-          includeRent: true,
-          allowPDFForLate: false,
-          financialGoal: { amount: 10000, period: 'monthly', type: 'revenue' },
-          lastNotificationSeenAt: new Date().toISOString(),
-          createdAt: new Date().toISOString()
-        };
-        setDoc(doc.ref, initialProfile);
+        capitalMigratedRef.current = true;
+      }
+
+      // Denormalized total on user profile
+      if (list.length > 0) {
+        const total = sumCapitalEntries(list);
+        try {
+          const profileSnap = await getDoc(doc(db, "users", user.uid));
+          if (profileSnap.exists() && profileSnap.data()?.initialCapital !== total) {
+            await updateDoc(doc(db, "users", user.uid), { initialCapital: total });
+          }
+        } catch {
+          /* ignore */
+        }
       }
     });
 
@@ -353,7 +560,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     });
 
     return () => {
+      clearTimeout(loadingWatchdog);
       unsubUser();
+      unsubCapital();
       unsubRes();
       unsubBld();
       unsubApt();
@@ -364,6 +573,15 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [user]);
 
+  // Keep usage counters aligned with real data (needed for Firestore quota rules)
+  React.useEffect(() => {
+    if (!user || !userProfile) return;
+    const t = setTimeout(() => {
+      syncUsageCounts(residences.length, buildings.length, apartments.length);
+    }, 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid, residences.length, buildings.length, apartments.length, userProfile?.uid]);
 
   const markNotificationsAsSeenInternal = async () => {
     const now = new Date().toISOString();
@@ -375,8 +593,77 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
 
-  // CRUD Implementations
+  // Quotas: FAIL CLOSED for clients. Counts + plan come from THIS account only.
+  const assertQuota = (kind: "residences" | "buildings" | "apartments", addCount = 1) => {
+    if (profileError) {
+      Alert.alert("Compte", profileError);
+      throw new Error(profileError);
+    }
+    if (user && !userProfile) {
+      const msg = profileLoading
+        ? "Profil en cours de chargement. Réessayez dans un instant."
+        : "Profil indisponible. Reconnectez-vous ou contactez l'administrateur.";
+      Alert.alert("Compte", msg);
+      throw new Error(msg);
+    }
+    const quotaOpts = {
+      role: effectiveRole(userProfile?.role, user?.email),
+      email: user?.email,
+    };
+    const max = resolveAccountQuota(
+      kind === "residences"
+        ? userProfile?.maxResidences
+        : kind === "buildings"
+          ? userProfile?.maxBuildings
+          : userProfile?.maxApartments,
+      quotaOpts
+    );
+    const current =
+      kind === "residences"
+        ? residences.length
+        : kind === "buildings"
+          ? buildings.length
+          : apartments.length;
+    if (!canAddMore(current, max, addCount)) {
+      const msg = quotaErrorMessage(kind, max);
+      Alert.alert("Limite du compte", msg);
+      throw new Error(msg);
+    }
+  };
+
+  const bumpUsage = async (
+    field: "residenceCount" | "buildingCount" | "apartmentCount",
+    by: number
+  ) => {
+    if (!user || by === 0) return;
+    try {
+      await updateDoc(doc(db, "users", user.uid), {
+        [field]: increment(by),
+      });
+    } catch (e) {
+      console.warn("usage counter update failed", field, e);
+    }
+  };
+
+  const syncUsageCounts = async (
+    resCount: number,
+    bldCount: number,
+    aptCount: number
+  ) => {
+    if (!user) return;
+    try {
+      await updateDoc(doc(db, "users", user.uid), {
+        residenceCount: resCount,
+        buildingCount: bldCount,
+        apartmentCount: aptCount,
+      });
+    } catch {
+      /* ignore */
+    }
+  };
+
   const addResidence = async (res: Residence) => {
+    assertQuota("residences");
     if (user) {
       const { id, ...data } = res;
       await setDoc(doc(db, "residences", id), {
@@ -385,20 +672,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       });
+      await bumpUsage("residenceCount", 1);
     } else {
       setResidences((prev) => [...prev, res]);
     }
   };
 
+  const patchUserProfileLocal = (partial: Partial<UserProfile>) => {
+    setUserProfile((prev) => (prev ? { ...prev, ...partial } : prev));
+  };
+
   const updateResidence = async (res: Residence) => {
+    // Optimistic local update so lists/details flip image immediately
+    setResidences((prev) => prev.map((r) => (r.id === res.id ? { ...r, ...res } : r)));
     if (user) {
       const { id, ...data } = res;
       await updateDoc(doc(db, "residences", id), {
         ...data,
         updatedAt: new Date().toISOString()
       } as any);
-    } else {
-      setResidences((prev) => prev.map((r) => (r.id === res.id ? res : r)));
     }
   };
 
@@ -435,6 +727,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
       resIncidents.forEach(i => batch.delete(doc(db, "incidents", i.id)));
       
       await batch.commit();
+      await updateDoc(doc(db, "users", user.uid), {
+        residenceCount: increment(-1),
+        buildingCount: increment(-bldIds.length),
+        apartmentCount: increment(-aptIds.length),
+      }).catch(() => {});
     } else {
       const resBuildings = buildings.filter(b => b.residenceId === id);
       const bldIds = resBuildings.map(b => b.id);
@@ -452,6 +749,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const bulkAddResidences = async (resList: Residence[]) => {
+    assertQuota("residences", resList.length);
     if (user) {
       const batch = writeBatch(db);
       resList.forEach(res => {
@@ -464,12 +762,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       });
       await batch.commit();
+      await bumpUsage("residenceCount", resList.length);
     } else {
       setResidences((prev) => [...prev, ...resList]);
     }
   };
 
   const addBuilding = async (bld: Building) => {
+    assertQuota("buildings");
     if (user) {
       const { id, ...data } = bld;
       await setDoc(doc(db, "buildings", id), {
@@ -478,20 +778,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       });
+      await bumpUsage("buildingCount", 1);
     } else {
       setBuildings((prev) => [...prev, bld]);
     }
   };
 
   const updateBuilding = async (bld: Building) => {
+    // Optimistic local update so lists/details flip image immediately
+    setBuildings((prev) => prev.map((b) => (b.id === bld.id ? { ...b, ...bld } : b)));
     if (user) {
       const { id, ...data } = bld;
       await updateDoc(doc(db, "buildings", id), {
         ...data,
         updatedAt: new Date().toISOString()
       } as any);
-    } else {
-      setBuildings((prev) => prev.map((b) => (b.id === bld.id ? bld : b)));
     }
   };
 
@@ -523,6 +824,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
       bldIncidents.forEach(i => batch.delete(doc(db, "incidents", i.id)));
       
       await batch.commit();
+      await updateDoc(doc(db, "users", user.uid), {
+        buildingCount: increment(-1),
+        apartmentCount: increment(-aptIds.length),
+      }).catch(() => {});
     } else {
       const bldApts = apartments.filter(a => a.buildingId === id);
       const aptIds = bldApts.map(a => a.id);
@@ -537,6 +842,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const bulkAddBuildings = async (bldList: Building[]) => {
+    assertQuota("buildings", bldList.length);
     if (user) {
       const batch = writeBatch(db);
       bldList.forEach(bld => {
@@ -549,6 +855,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       });
       await batch.commit();
+      await bumpUsage("buildingCount", bldList.length);
     } else {
       setBuildings((prev) => [...prev, ...bldList]);
     }
@@ -561,16 +868,22 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     ) as Partial<T>;
 
   const addApartment = async (apt: Apartment) => {
+    assertQuota("apartments");
+    const now = new Date().toISOString();
+    const normalized = withDefaultContractDates({
+      ...apt,
+      createdAt: apt.createdAt || now,
+    });
     if (user) {
-      const { id, ...data } = apt;
+      const { id, ...data } = normalized;
       await setDoc(doc(db, "apartments", id), stripUndefined({
         ...data,
         ownerId: user.uid,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        createdAt: now,
+        updatedAt: now
       }));
       // Expected payments
-      const newPayments = generateExpectedPayments(apt);
+      const newPayments = generateExpectedPayments(normalized);
       const batch = writeBatch(db);
       newPayments.forEach(p => {
         const { id: pId, ...pData } = p;
@@ -582,21 +895,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
         }));
       });
       await batch.commit();
+      await bumpUsage("apartmentCount", 1);
     } else {
-      setApartments((prev) => [...prev, apt]);
-      const newPayments = generateExpectedPayments(apt);
+      setApartments((prev) => [...prev, normalized]);
+      const newPayments = generateExpectedPayments(normalized);
       setPayments((prev) => [...prev, ...newPayments]);
     }
   };
 
 
   const updateApartment = async (apt: Apartment) => {
+    const normalized = withDefaultContractDates(apt);
     if (user) {
-      const { id, ...data } = apt;
+      const { id, ...data } = normalized;
       const oldApartment = apartments.find(a => a.id === id);
       const contractDatesChanged = oldApartment && (
-        oldApartment.contractStartDate !== apt.contractStartDate ||
-        oldApartment.contractEndDate !== apt.contractEndDate
+        oldApartment.contractStartDate !== normalized.contractStartDate ||
+        oldApartment.contractEndDate !== normalized.contractEndDate
       );
 
       await updateDoc(doc(db, "apartments", id), stripUndefined({
@@ -610,7 +925,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
         const toDelete = payments.filter(p => p.apartmentId === id && p.status !== "Paid");
         toDelete.forEach(p => batch.delete(doc(db, "payments", p.id)));
         
-        const newPayments = generateExpectedPayments(apt);
+        const newPayments = generateExpectedPayments(normalized);
         newPayments.forEach(p => {
           const { id: pId, ...pData } = p;
           batch.set(doc(db, "payments", pId), stripUndefined({
@@ -625,18 +940,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     } else {
       const oldApartment = apartments.find(a => a.id === apt.id);
       const contractDatesChanged = oldApartment && (
-        oldApartment.contractStartDate !== apt.contractStartDate ||
-        oldApartment.contractEndDate !== apt.contractEndDate
+        oldApartment.contractStartDate !== normalized.contractStartDate ||
+        oldApartment.contractEndDate !== normalized.contractEndDate
       );
 
-      setApartments((prev) => prev.map((a) => (a.id === apt.id ? apt : a)));
+      setApartments((prev) => prev.map((a) => (a.id === apt.id ? normalized : a)));
 
       if (contractDatesChanged) {
         setPayments((prev) => {
           const filteredPayments = prev.filter(p =>
             p.apartmentId !== apt.id || p.status === 'Paid'
           );
-          const newPayments = generateExpectedPayments(apt);
+          const newPayments = generateExpectedPayments(normalized);
           return [...filteredPayments, ...newPayments];
         });
       }
@@ -656,6 +971,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
       aptPayments.forEach(p => batch.delete(doc(db, "payments", p.id)));
       
       await batch.commit();
+      await bumpUsage("apartmentCount", -1);
     } else {
       setApartments((prev) => prev.filter((a) => a.id !== id));
       setPayments((prev) => prev.filter((p) => p.apartmentId !== id));
@@ -663,20 +979,51 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const bulkAddApartments = async (aptList: Apartment[]) => {
+    assertQuota("apartments", aptList.length);
+    const now = new Date().toISOString();
+    const normalizedList = aptList.map((apt) =>
+      withDefaultContractDates({
+        ...apt,
+        createdAt: apt.createdAt || now,
+      })
+    );
+
     if (user) {
-      const batch = writeBatch(db);
-      aptList.forEach(apt => {
+      const ops: { ref: ReturnType<typeof doc>; data: Record<string, unknown> }[] = [];
+      normalizedList.forEach((apt) => {
         const { id, ...data } = apt;
-        batch.set(doc(db, "apartments", id), stripUndefined({
-          ...data,
-          ownerId: user.uid,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        }));
+        ops.push({
+          ref: doc(db, "apartments", id),
+          data: stripUndefined({
+            ...data,
+            ownerId: user.uid,
+            createdAt: now,
+            updatedAt: now,
+          }) as Record<string, unknown>,
+        });
+        generateExpectedPayments(apt).forEach((p) => {
+          const { id: pId, ...pData } = p;
+          ops.push({
+            ref: doc(db, "payments", pId),
+            data: stripUndefined({
+              ...pData,
+              ownerId: user.uid,
+              createdAt: now,
+              updatedAt: now,
+            }) as Record<string, unknown>,
+          });
+        });
       });
-      await batch.commit();
+      for (let i = 0; i < ops.length; i += 400) {
+        const batch = writeBatch(db);
+        ops.slice(i, i + 400).forEach((op) => batch.set(op.ref, op.data));
+        await batch.commit();
+      }
+      await bumpUsage("apartmentCount", normalizedList.length);
     } else {
-      setApartments((prev) => [...prev, ...aptList]);
+      setApartments((prev) => [...prev, ...normalizedList]);
+      const newPayments = normalizedList.flatMap((apt) => generateExpectedPayments(apt));
+      setPayments((prev) => [...prev, ...newPayments]);
     }
   };
 
@@ -1222,6 +1569,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     incidents,
     financials,
     userProfile,
+    patchUserProfileLocal,
+    profileLoading,
+    profileError,
     addResidence,
     updateResidence,
     deleteResidence,
@@ -1273,19 +1623,98 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({
     bulkMarkPaymentsByIds,
     language,
     setAppLanguage: async (lang: string) => {
-      i18n.locale = lang;
+      const nextLang = lang || 'fr';
+      await changeLanguage(nextLang, user?.uid);
       if (user) {
-        await updateDoc(doc(db, "users", user.uid), { language: lang });
-      } else {
-        setLanguage(lang);
+        await setDoc(doc(db, "users", user.uid), { language: nextLang }, { merge: true });
+        await AsyncStorage.setItem(`user-language-${user.uid}`, nextLang);
       }
     },
     initialCapital,
-    updateInitialCapital: async (amount: number) => {
+    capitalEntries,
+    addCapitalEntry: async (amount: number, note?: string) => {
+      const now = new Date().toISOString();
       if (user) {
-        await updateDoc(doc(db, "users", user.uid), { initialCapital: amount });
+        await addDoc(collection(db, "capitalEntries"), {
+          ownerId: user.uid,
+          amount,
+          createdAt: now,
+          updatedAt: now,
+          ...(note ? { note } : {}),
+        });
       } else {
-        setInitialCapital(amount);
+        const local: CapitalEntry = {
+          id: `local_${Date.now()}`,
+          ownerId: "local",
+          amount,
+          createdAt: now,
+          updatedAt: now,
+          note,
+        };
+        setCapitalEntries((prev) => [...prev, local]);
+      }
+    },
+    updateCapitalEntry: async (id: string, amount: number, note?: string) => {
+      const entry = capitalEntries.find((e) => e.id === id);
+      if (entry) {
+        const age = Date.now() - new Date(entry.createdAt).getTime();
+        if (age >= 24 * 60 * 60 * 1000) {
+          throw new Error("Capital entries older than 24h cannot be modified");
+        }
+      }
+      const now = new Date().toISOString();
+      if (user) {
+        await updateDoc(doc(db, "capitalEntries", id), {
+          amount,
+          updatedAt: now,
+          ...(note !== undefined ? { note } : {}),
+        });
+      } else {
+        setCapitalEntries((prev) =>
+          prev.map((e) =>
+            e.id === id ? { ...e, amount, updatedAt: now, ...(note !== undefined ? { note } : {}) } : e
+          )
+        );
+      }
+    },
+    deleteCapitalEntry: async (id: string) => {
+      if (user) {
+        await deleteDoc(doc(db, "capitalEntries", id));
+        // If last entry removed, zero profile total
+        const remaining = capitalEntries.filter((e) => e.id !== id);
+        if (remaining.length === 0) {
+          await updateDoc(doc(db, "users", user.uid), { initialCapital: 0 }).catch(() => {});
+        }
+      } else {
+        setCapitalEntries((prev) => prev.filter((e) => e.id !== id));
+      }
+    },
+    updateInitialCapital: async (amount: number) => {
+      // Legacy overwrite: replace all entries with one history entry
+      if (user) {
+        const batch = writeBatch(db);
+        capitalEntries.forEach((e) => batch.delete(doc(db, "capitalEntries", e.id)));
+        const past = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+        const ref = doc(collection(db, "capitalEntries"));
+        batch.set(ref, {
+          ownerId: user.uid,
+          amount,
+          createdAt: past,
+          updatedAt: past,
+          note: "Balance set",
+        });
+        batch.update(doc(db, "users", user.uid), { initialCapital: amount });
+        await batch.commit();
+      } else {
+        setCapitalEntries([
+          {
+            id: `local_${Date.now()}`,
+            ownerId: "local",
+            amount,
+            createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+          },
+        ]);
+        setInitialCapitalLegacy(amount);
       }
     },
     allowPDFForLate,

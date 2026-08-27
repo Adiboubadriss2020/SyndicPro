@@ -33,6 +33,12 @@ yarn-error.*
 # local env files
 .env*.local
 
+# Firebase local cache
+.firebase/
+
+# Local logs
+wpp-server/log/
+
 # typescript
 *.tsbuildinfo
 

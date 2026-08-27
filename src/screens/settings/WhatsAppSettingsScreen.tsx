@@ -15,28 +15,46 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Colors } from '../../constants/Colors';
 import { WhatsappService, Session, SessionStatus } from '../../services/WhatsappService';
 import { useResponsive } from '../../hooks/useResponsive';
+import { useData } from '../../context/DataContext';
+import { useAuth } from '../../context/AuthContext';
+import { isWhatsAppOn } from '../../utils/sellerAdmin';
 
 const { width } = Dimensions.get('window');
 
 export const WhatsAppSettingsScreen = ({ navigation }: any) => {
     const { isMobile } = useResponsive();
+    const { userProfile } = useData();
+    const { user } = useAuth();
     const [loading, setLoading] = useState(true);
     const [session, setSession] = useState<Session | null>(null);
     const [qrCode, setQrCode] = useState<string | null>(null);
     const [actionLoading, setActionLoading] = useState(false);
 
-    const sessionId = "default"; // Using a default session for the syndic
+    const sessionId = "default";
+    const waOn = isWhatsAppOn(userProfile, user?.email);
+
+    useEffect(() => {
+        if (userProfile && !waOn) {
+            navigation.replace?.('MainSettings') || navigation.navigate('MainSettings');
+        }
+    }, [userProfile, waOn, navigation]);
 
     const loadStatus = async () => {
+        if (!waOn) {
+            setLoading(false);
+            return;
+        }
         try {
-            const sessions = await WhatsappService.getSessions();
-            const existing = sessions.find(s => s.name === sessionId);
-            
+            const sessions = (await WhatsappService.getSessions()) || [];
+            const existing = Array.isArray(sessions)
+                ? sessions.find((s) => s.name === sessionId)
+                : undefined;
+
             if (existing) {
                 setSession(existing);
-                if (existing.status === 'qr_ready') {
+                if (existing.status === "qr_ready") {
                     const qr = await WhatsappService.getQRCode(existing.id);
-                    setQrCode(qr.qrCode);
+                    setQrCode(qr?.qrCode ?? null);
                 } else {
                     setQrCode(null);
                 }
@@ -44,18 +62,37 @@ export const WhatsAppSettingsScreen = ({ navigation }: any) => {
                 setSession(null);
                 setQrCode(null);
             }
-        } catch (error) {
+        } catch (error: any) {
+            if (
+                error?.name === "AbortError" ||
+                /aborted/i.test(String(error?.message || ""))
+            ) {
+                return;
+            }
             console.error("Failed to load WhatsApp status:", error);
         } finally {
             setLoading(false);
         }
     };
 
+    // Poll gateway only when WhatsApp is enabled (avoids AbortError spam when OFF)
     useEffect(() => {
-        loadStatus();
-        const interval = setInterval(loadStatus, 5000); // Poll every 5 seconds
-        return () => clearInterval(interval);
-    }, []);
+        if (!waOn) {
+            setLoading(false);
+            return;
+        }
+        let cancelled = false;
+        const tick = async () => {
+            if (cancelled) return;
+            await loadStatus();
+        };
+        tick();
+        const interval = setInterval(tick, 8000);
+        return () => {
+            cancelled = true;
+            clearInterval(interval);
+        };
+    }, [waOn]);
 
     const handleConnect = async () => {
         setActionLoading(true);

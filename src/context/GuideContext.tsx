@@ -10,7 +10,7 @@ interface GuideContextType {
 
 const GuideContext = createContext<GuideContextType | undefined>(undefined);
 
-const GUIDE_SHOWN_KEY = '@syndicpro_guide_shown';
+const GUIDE_SHOWN_KEY = '@syndikna_guide_shown';
 
 export const GuideProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [isGuideVisible, setIsGuideVisible] = useState(false);

@@ -17,11 +17,13 @@ export type PaymentMethod = "Cash" | "Virement" | "Chèque" | "Autre";
 // ──────────────────────────────────────────────
 // User Profile (stored in Firestore users/{uid})
 // ──────────────────────────────────────────────
+export type UserRole = "sellerAdmin" | "client" | "admin"; // "admin" = legacy synonym of client
+
 export interface UserProfile {
   uid: string;
   email: string;
   displayName: string;
-  role: "admin";
+  role: UserRole;
   phone?: string;
   photoURL?: string;
   language: string;
@@ -32,6 +34,25 @@ export interface UserProfile {
   allowPDFForLate: boolean;
   createdAt?: string;
   lastLoginAt?: string;
+  /** Account quota: max residences (-1 = unlimited). Seller-controlled. */
+  maxResidences?: number;
+  /** Account quota: max buildings/immeubles across all residences (-1 = unlimited). */
+  maxBuildings?: number;
+  /** Account quota: max apartments across account (-1 = unlimited). */
+  maxApartments?: number;
+  /** When false, WhatsApp gateway UI is hidden. Seller-controlled. */
+  whatsappEnabled?: boolean;
+}
+
+/** Capital injection (solde de départ). Sum of all entries = initialCapital in finance. */
+export interface CapitalEntry {
+  id: string;
+  ownerId: string;
+  amount: number;
+  /** ISO date - entry enters "history" only after 24h */
+  createdAt: string;
+  updatedAt?: string;
+  note?: string;
 }
 
 export interface FinancialGoalPref {
@@ -48,7 +69,7 @@ export interface Incident {
   description: string;
   category: string;
   targetId: string;
-  targetType: TargetType; // NEW — "residence" | "building" | "apartment"
+  targetType: TargetType; // NEW - "residence" | "building" | "apartment"
   status: IncidentStatus;
   priority: Priority;
   reportedDate: string;
@@ -58,7 +79,7 @@ export interface Incident {
   estimatedCost?: number;     // NEW
   actualCost?: number;        // NEW
   notes?: string;             // NEW
-  attachments?: string[];     // NEW — Firebase Storage URLs
+  attachments?: string[];     // NEW - Firebase Storage URLs
   createdAt?: string;
   updatedAt?: string;
 }
@@ -68,7 +89,7 @@ export interface Incident {
 // ──────────────────────────────────────────────
 export interface Residence {
   id: string;
-  ownerId?: string;           // NEW — FK → users.uid
+  ownerId?: string;           // NEW - FK → users.uid
   name: string;
   address: string;
   description?: string;
@@ -119,12 +140,12 @@ export interface Apartment {
   buildingId: string;
   unitNumber: string;
   floor: number;
-  unitType?: UnitType;    // NEW — "appartement" (default) | "bureau"
+  unitType?: UnitType;    // NEW - "appartement" (default) | "bureau"
   status: "Occupied" | "Vacant";
   tenantName?: string;
   tenantContact?: string;
   tenantEmail?: string;       // NEW
-  tenantNationalId?: string;  // NEW — CIN / Passport
+  tenantNationalId?: string;  // NEW - CIN / Passport
   paymentFrequency: PaymentFrequency;
   monthlyFee: number;
   yearlyFee: number;
@@ -133,6 +154,8 @@ export interface Apartment {
   syndicFees: number;         // Frais Syndic
   rentFees: number;           // Loyer
   customFields?: Record<string, string>;
+  /** Preferred / contract payment mode - used in create/edit + payment filters (Cash | Virement | Chèque | Autre) */
+  preferredPaymentMethod?: PaymentMethod;
   contractStartDate?: string;
   contractEndDate?: string;
   contractFileUri?: string;
@@ -152,10 +175,10 @@ export interface Payment {
   date: string;
   status: PaymentStatus;
   type: PaymentFrequency;
-  paymentMethod?: PaymentMethod; // NEW — Cash / Virement / Chèque
-  receiptNumber?: string;     // NEW — quittance number
+  paymentMethod?: PaymentMethod; // NEW - Cash / Virement / Chèque
+  receiptNumber?: string;     // NEW - quittance number
   notes?: string;             // NEW
-  receivedBy?: string;        // NEW — who recorded the payment
+  receivedBy?: string;        // NEW - who recorded the payment
   createdAt?: string;         // High-resolution timestamp for notification badge
   updatedAt?: string;         // NEW
 }
@@ -173,10 +196,10 @@ export interface Service {
   cost: number;
   schedule?: string;
   targetId: string;           // Residence or Building ID
-  targetType: TargetType;     // NEW — "residence" | "building"
+  targetType: TargetType;     // NEW - "residence" | "building"
   isActive: boolean;
-  contractStart?: string;     // NEW — service contract start date
-  contractEnd?: string;       // NEW — service contract end date
+  contractStart?: string;     // NEW - service contract start date
+  contractEnd?: string;       // NEW - service contract end date
   notes?: string;             // NEW
   createdAt?: string;         // NEW
   updatedAt?: string;         // NEW
@@ -192,12 +215,12 @@ export interface Charge {
   amount: number;
   date: string;
   targetId: string;           // Residence or Building ID
-  targetType: TargetType;     // NEW — "residence" | "building"
+  targetType: TargetType;     // NEW - "residence" | "building"
   description?: string;
-  catalogItemId?: string;     // NEW — FK → ExpenseCatalog.id
-  vendor?: string;            // NEW — supplier name
-  invoiceNumber?: string;     // NEW — invoice reference
-  invoiceUri?: string;        // NEW — Firebase Storage URL
+  catalogItemId?: string;     // NEW - FK → ExpenseCatalog.id
+  vendor?: string;            // NEW - supplier name
+  invoiceNumber?: string;     // NEW - invoice reference
+  invoiceUri?: string;        // NEW - Firebase Storage URL
   createdAt?: string;         // High-resolution timestamp for notification badge
   updatedAt?: string;         // NEW
 }

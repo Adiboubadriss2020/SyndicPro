@@ -6,7 +6,8 @@ import {
     signOut,
     updateProfile
 } from 'firebase/auth';
-import { auth } from '../config/firebase';
+import { doc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../config/firebase';
 
 interface AuthContextType {
     user: User | null;
@@ -40,14 +41,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     const updateUserProfile = async (displayName: string, photoURL?: string) => {
-        if (auth.currentUser) {
-            await updateProfile(auth.currentUser, {
-                displayName,
-                photoURL
-            });
-            // Force user update in state
-            setUser({ ...auth.currentUser });
+        if (!auth.currentUser) return;
+
+        await updateProfile(auth.currentUser, {
+            displayName,
+            photoURL,
+        });
+
+        // Keep Firestore profile in sync (DataContext onSnapshot + UI avatars)
+        try {
+            await setDoc(
+                doc(db, 'users', auth.currentUser.uid),
+                {
+                    displayName,
+                    ...(photoURL !== undefined ? { photoURL } : {}),
+                },
+                { merge: true }
+            );
+        } catch (e) {
+            console.warn('Could not sync displayName to Firestore profile', e);
         }
+
+        await auth.currentUser.reload();
+        // updateProfile mutates currentUser in place — force a new state identity
+        // so React re-renders consumers (Sidebar, headers, ProfileScreen).
+        const refreshed = auth.currentUser;
+        setUser(refreshed ? ({ ...refreshed } as User) : null);
     };
 
     return (

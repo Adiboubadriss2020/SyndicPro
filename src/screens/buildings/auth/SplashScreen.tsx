@@ -12,7 +12,7 @@ export const SplashScreen = ({ navigation }: any) => {
 
     return (
         <View style={styles.container}>
-            <Text style={styles.text}>SyndicPro</Text>
+            <Text style={styles.text}>Syndikna</Text>
             <Text style={styles.subText}>Manage Your Portfolio with Confidence</Text>
         </View>
     );

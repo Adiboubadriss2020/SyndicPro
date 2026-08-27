@@ -1,31 +1,34 @@
 import React, { useState } from 'react';
-import { View, FlatList, StyleSheet, TouchableOpacity, Alert, Platform, ScrollView } from 'react-native';
+import { View, FlatList, StyleSheet, TouchableOpacity, Alert, Platform, ScrollView, Dimensions, ActivityIndicator } from 'react-native';
 import { Text, Searchbar, FAB, Portal, Modal, TextInput, Button, IconButton, Surface, Menu, Checkbox } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/Colors';
 import { useData } from '../../context/DataContext';
 import { Building } from '../../types';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ScreenHeader } from '../../components/layout/ScreenHeader';
 import { ExportService } from '../../services/ExportService';
-import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system';
-import * as XLSX from 'xlsx';
 import i18n from '../../i18n';
 import { Image } from 'react-native';
 import { useResponsive } from '../../hooks/useResponsive';
 import { ResponsiveLayout } from '../../components/layout/ResponsiveLayout';
 import { DeleteConfirmationDialog } from '../../components/DeleteConfirmationDialog';
 import { CenteredNotification } from '../../components/CenteredNotification';
-import { getRowValue, downloadTemplate } from '../../utils/excelHelper';
+import { downloadTemplate, pickAndReadWorkbook, parseBuildingImport, showExcelImportErrors, formatImportErrors } from '../../utils/excelHelper';
+import { ExcelImportBanner } from '../../components/ExcelImportBanner';
+import { formatQuotaLabel } from '../../utils/sellerAdmin';
+import { uploadImageAsync } from '../../services/cloudinaryUpload';
 
 export const BuildingsListScreen = ({ route, navigation }: any) => {
     const residenceId = route?.params?.residenceId;
-    const { buildings, residences, addBuilding, updateBuilding, deleteBuilding, bulkAddBuildings } = useData();
+    const { buildings, residences, apartments, addBuilding, updateBuilding, deleteBuilding, bulkAddBuildings, profileLoading, userProfile } = useData();
+    const formScrollMaxH = Math.min(Dimensions.get('window').height * 0.72, 640);
     const [searchQuery, setSearchQuery] = useState('');
     const [isModalVisible, setModalVisible] = useState(false);
     const [isBulkMode, setIsBulkMode] = useState(false);
+    const [excelFeedback, setExcelFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+    const [excelBusy, setExcelBusy] = useState(false);
     const [notification, setNotification] = useState<{ visible: boolean; message: string; type: 'success' | 'error' }>({
         visible: false,
         message: '',
@@ -54,20 +57,38 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
     const [newManagerName, setNewManagerName] = useState('');
     const [newManagerPhone, setNewManagerPhone] = useState('');
     const [newImage, setNewImage] = useState<string | null>(null);
+    const [uploadingImage, setUploadingImage] = useState(false);
     const [syndicAmount, setSyndicAmount] = useState('');
     const [targetResId, setTargetResId] = useState(residenceId || (residences[0]?.id));
     const [targetResMenuVisible, setTargetResMenuVisible] = useState(false);
 
     const pickImage = async () => {
+        if (uploadingImage) return;
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ImagePicker.MediaTypeOptions.Images,
             allowsEditing: true,
             aspect: [4, 3],
-            quality: 1,
+            quality: 0.8,
         });
 
-        if (!result.canceled) {
-            setNewImage(result.assets[0].uri);
+        if (result.canceled) return;
+
+        const localUri = result.assets[0].uri;
+        setNewImage(localUri);
+        setUploadingImage(true);
+        try {
+            const { secure_url } = await uploadImageAsync(localUri);
+            setNewImage(secure_url);
+        } catch (e) {
+            console.error('Building image upload failed:', e);
+            setNewImage(null);
+            setNotification({
+                visible: true,
+                message: i18n.t('errors.uploadFailed'),
+                type: 'error',
+            });
+        } finally {
+            setUploadingImage(false);
         }
     };
 
@@ -80,7 +101,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
 
     const residence = residenceId ? residences.find(r => r.id === residenceId) : null;
 
-    const handleAdd = () => {
+    const handleAdd = async () => {
         if (!newName.trim()) {
             showNotification(i18n.t('errors.fieldRequired', { field: i18n.t('buildings.buildingNameLabel') }), 'error');
             return;
@@ -94,6 +115,24 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
         if (isNaN(aptCountInt) || aptCountInt <= 0) {
             showNotification(i18n.t('errors.fieldRequired', { field: i18n.t('buildings.totalApartments') }), 'error');
             return;
+        }
+
+        // Validate Building Quota
+        if (userProfile && userProfile.maxBuildings != null && userProfile.maxBuildings >= 0 && !isEditMode) {
+            const remainingBld = Math.max(0, userProfile.maxBuildings - buildings.length);
+            if (remainingBld <= 0) {
+                showNotification(`Quota d'immeubles dépassé ! (Quota admin: ${userProfile.maxBuildings}, Utilisés: ${buildings.length}). Impossible d'ajouter un nouvel immeuble.`, 'error');
+                return;
+            }
+        }
+
+        // Validate Apartment Quota for aptCountInt
+        if (userProfile && userProfile.maxApartments != null && userProfile.maxApartments >= 0 && !isEditMode) {
+            const remainingApt = Math.max(0, userProfile.maxApartments - apartments.length);
+            if (aptCountInt > remainingApt) {
+                showNotification(`Quota d'appartements dépassé ! Vous spécifiez ${aptCountInt} appartements, mais votre limite disponible est de ${remainingApt} (Quota admin: ${userProfile.maxApartments}, Utilisés: ${apartments.length}).`, 'error');
+                return;
+            }
         }
 
         // Uniqueness check: building names within the selected residence
@@ -140,7 +179,12 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                 image: newImage,
                 syndicAmount: parseFloat(syndicAmount) || 0
             };
-            addBuilding(newBuilding);
+            try {
+                await addBuilding(newBuilding);
+            } catch (e: any) {
+                Alert.alert("Limite", e?.message || "Limite immeubles atteinte");
+                return;
+            }
             showNotification(i18n.t('residenceDetail.buildingAdded'));
         }
 
@@ -220,91 +264,60 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
     };
 
     const handleBulkImport = async () => {
+        setExcelFeedback(null);
+        setExcelBusy(true);
         try {
-            const result = await DocumentPicker.getDocumentAsync({
-                type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/csv'],
-                copyToCacheDirectory: true
+            const workbook = await pickAndReadWorkbook();
+            if (!workbook) return;
+
+            const res = residences.find(r => r.id === targetResId);
+            const { items, errors, duplicates } = parseBuildingImport(workbook, {
+                residences,
+                buildings,
+                fallbackResidenceId: targetResId,
+                defaultAddress: res?.address,
+                defaultSyndicAmount: res?.defaultSyndicAmount,
+                existingCount: buildings.filter(b => b.residenceId === targetResId).length,
+                capacityLimit: res?.totalBuildings || 0,
             });
 
-            if (result.canceled) return;
-
-            const uri = result.assets[0].uri;
-            let workbook;
-
-            if (Platform.OS === 'web') {
-                const response = await fetch(uri);
-                const arrayBuffer = await response.arrayBuffer();
-                workbook = XLSX.read(arrayBuffer, { type: 'array' });
-            } else {
-                const b64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
-                workbook = XLSX.read(b64, { type: 'base64' });
-            }
-
-            const sheetName = workbook.SheetNames[0];
-            const sheet = workbook.Sheets[sheetName];
-            const rawData: any[] = XLSX.utils.sheet_to_json(sheet);
-
-            // Filter out completely empty or blank rows to prevent crashes
-            const data = rawData.filter(row => {
-                return Object.values(row).some(val => val !== null && val !== undefined && val.toString().trim() !== "");
-            });
-
-            if (data.length === 0) {
-                setNotification({ visible: true, message: i18n.t('errors.fileEmpty'), type: 'error' });
+            if (errors.length > 0) {
+                showExcelImportErrors(errors);
+                setExcelFeedback({ type: 'error', message: formatImportErrors(errors) });
                 return;
             }
 
-            const res = residences.find(r => r.id === targetResId);
-            const maxBuildings = res?.totalBuildings || 0;
-            const currentBldCount = buildings.filter(b => b.residenceId === targetResId).length;
-
-            const existingNames = new Set(buildings.filter(b => b.residenceId === targetResId).map(b => b.name.toLowerCase()));
-            const newBuildingsToImport: Building[] = [];
-            const duplicates: string[] = [];
-
-            data.forEach((row: any, index: number) => {
-                const bldName = getRowValue(row, ['nom', 'name', 'immeuble', 'building', 'nom_immeuble']).toString().trim() || `Immeuble ${index + 1}`;
-
-                if (existingNames.has(bldName.toLowerCase())) {
-                    duplicates.push(bldName);
+            if (items.length > 0) {
+                try {
+                    await bulkAddBuildings(items);
+                } catch (quotaErr: any) {
+                    const msg = quotaErr?.message || "Limite immeubles atteinte";
+                    setExcelFeedback({ type: 'error', message: msg });
+                    setNotification({ visible: true, message: msg, type: 'error' });
                     return;
                 }
-
-                // Check capacity constraint (don't exceed the totalBuildings set for the Residence)
-                if (maxBuildings > 0 && (currentBldCount + newBuildingsToImport.length + 1 > maxBuildings)) {
-                    throw new Error(`Limite d'immeubles atteinte pour la résidence "${res?.name || ''}". Maximum autorisé: ${maxBuildings}, actuel: ${currentBldCount}. L'importation de "${bldName}" à la ligne ${index + 1} a été bloquée.`);
-                }
-
-                existingNames.add(bldName.toLowerCase());
-
-                newBuildingsToImport.push({
-                    id: `bld-bulk-${Date.now()}-${index}`,
-                    residenceId: targetResId,
-                    name: bldName,
-                    address: getRowValue(row, ['adresse', 'address', 'localisation']) || res?.address || i18n.t('errors.unknownAddress'),
-                    floors: parseInt(getRowValue(row, ['etages', 'floors', 'etage', 'floor', 'nb_etages'], '5')) || 5,
-                    totalApartments: parseInt(getRowValue(row, ['appartements', 'apartments', 'units', 'nb_appartements', 'nombre_appartements'], '0')) || 0,
-                    managerName: getRowValue(row, ['gestionnaire', 'manager', 'managername', 'nom_gestionnaire']),
-                    managerPhone: getRowValue(row, ['contact', 'phone', 'telephone', 'tel']),
-                    assignedServices: [],
-                    syndicAmount: parseFloat(getRowValue(row, ['syndic', 'syndicfees', 'syndic_fees', 'syndicamount', 'syndic_amount', 'frais', 'frais_syndic'], '0')) || res?.defaultSyndicAmount || 0
-                });
-            });
-
-            if (newBuildingsToImport.length > 0) {
-                bulkAddBuildings(newBuildingsToImport);
                 setModalVisible(false);
                 setIsBulkMode(false);
-                const msg = i18n.t('residences.importSuccess', { count: newBuildingsToImport.length });
+                setExcelFeedback(null);
+                const msg = i18n.t('residences.importSuccess', { count: items.length });
                 const detail = duplicates.length > 0 ? ` (${duplicates.length} ${i18n.t('errors.ignoredDuplicates')})` : "";
                 showNotification(msg + detail);
             } else if (duplicates.length > 0) {
-                showNotification(i18n.t('errors.alreadyExists', { name: duplicates.slice(0, 2).join(", ") + (duplicates.length > 2 ? "..." : "") }), 'error');
+                const msg = i18n.t('errors.alreadyExists', { name: duplicates.slice(0, 2).join(", ") + (duplicates.length > 2 ? "..." : "") });
+                setExcelFeedback({ type: 'error', message: msg });
+                showNotification(msg, 'error');
+            } else {
+                const msg = i18n.t('errors.excelNoValidRows');
+                setExcelFeedback({ type: 'error', message: msg });
+                showNotification(msg, 'error');
             }
-
         } catch (e: any) {
             console.error("Bulk Import Error:", e);
-            setNotification({ visible: true, message: `${i18n.t('errors.importError')}: ${e.message}`, type: 'error' });
+            const msg = `${i18n.t('errors.importError')}: ${e.message}`;
+            setExcelFeedback({ type: 'error', message: msg });
+            setNotification({ visible: true, message: msg, type: 'error' });
+        } finally {
+            setExcelBusy(false);
         }
     };
 
@@ -315,6 +328,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
         setNewManagerName('');
         setNewManagerPhone('');
         setNewImage(null);
+        setUploadingImage(false);
         setSyndicAmount('');
     };
 
@@ -357,7 +371,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                         onLongPress={() => { setSelectionMode(true); toggleSelection(item.id); }}
                     >
                         {hasImage ? (
-                            <Image source={{ uri: item.image }} style={styles.cardImage} />
+                            <Image key={item.image} source={{ uri: item.image }} style={styles.cardImage} />
                         ) : (
                             <View style={styles.iconPlaceholder}>
                                 <MaterialCommunityIcons name="office-building" size={60} color={Colors.primary} />
@@ -419,36 +433,25 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
 
     return (
         <View style={styles.container}>
-            <LinearGradient colors={["#FFFFFF", "#F2F4F8"]} style={StyleSheet.absoluteFill} />
-            <SafeAreaView style={{ flex: 1 }}>
-                <View style={styles.header}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <TouchableOpacity onPress={() => navigation.goBack()} style={{ marginRight: 15 }}>
-                            <MaterialCommunityIcons name="arrow-left" size={24} color={Colors.primary} />
-                        </TouchableOpacity>
-                        <View>
-                            <Text variant="headlineSmall" style={styles.headerTitle}>
-                                {residence ? `${residence.name}` : i18n.t('buildings.allBuildings')}
-                            </Text>
-                            <Text variant="bodySmall" style={styles.headerSub}>
-                                {selectionMode ? `${selectedIds.length} ${i18n.t('residences.selected')}` : i18n.t('nav.buildings')}
-                            </Text>
-                        </View>
-                    </View>
+            <ScreenHeader
+                title={residence ? `${residence.name}` : i18n.t('buildings.allBuildings')}
+                subtitle={selectionMode ? `${selectedIds.length} ${i18n.t('residences.selected')}` : i18n.t('nav.buildings')}
+                onBack={() => navigation.goBack()}
+                right={
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                         {!isMobile && (
                             <View style={styles.viewToggleContainer}>
                                 <IconButton
                                     icon="view-grid"
-                                    iconColor={viewMode === 'grid' ? Colors.primary : '#666'}
-                                    containerColor={viewMode === 'grid' ? Colors.primary + '15' : 'transparent'}
+                                    iconColor={viewMode === 'grid' ? '#fff' : 'rgba(255,255,255,0.65)'}
+                                    containerColor={viewMode === 'grid' ? 'rgba(255,255,255,0.22)' : 'transparent'}
                                     onPress={() => setViewMode('grid')}
                                     size={20}
                                 />
                                 <IconButton
                                     icon="format-list-bulleted"
-                                    iconColor={viewMode === 'table' ? Colors.primary : '#666'}
-                                    containerColor={viewMode === 'table' ? Colors.primary + '15' : 'transparent'}
+                                    iconColor={viewMode === 'table' ? '#fff' : 'rgba(255,255,255,0.65)'}
+                                    containerColor={viewMode === 'table' ? 'rgba(255,255,255,0.22)' : 'transparent'}
                                     onPress={() => setViewMode('table')}
                                     size={20}
                                 />
@@ -457,7 +460,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                         {selectionMode ? (
                             <IconButton
                                 icon="close"
-                                iconColor="#666"
+                                iconColor="#fff"
                                 onPress={() => {
                                     setSelectionMode(false);
                                     setSelectedIds([]);
@@ -471,7 +474,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                                     <IconButton
                                         icon="file-export-outline"
                                         mode="contained"
-                                        containerColor={Colors.primary}
+                                        containerColor="rgba(255,255,255,0.2)"
                                         iconColor="white"
                                         onPress={() => setMenuVisible(true)}
                                     />
@@ -482,8 +485,9 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                             </Menu>
                         )}
                     </View>
-                </View>
-
+                }
+            />
+            <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
                 <View style={styles.searchContainer}>
                     <Searchbar
                         placeholder={i18n.t('buildings.searchPlaceholder')}
@@ -553,6 +557,12 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                         setEditingId(null);
                         resetForm();
                     }} contentContainerStyle={styles.modal}>
+                        <ScrollView
+                            showsVerticalScrollIndicator={false}
+                            style={{ maxHeight: formScrollMaxH }}
+                            contentContainerStyle={{ paddingBottom: 8 }}
+                            keyboardShouldPersistTaps="handled"
+                        >
                         <View style={styles.modalTabs}>
                             <TouchableOpacity onPress={() => setIsBulkMode(false)} style={[styles.modalTab, !isBulkMode && styles.activeTab]}>
                                 <Text style={[styles.tabText, !isBulkMode && styles.activeTabText]}>{isEditMode ? i18n.t('common.edit') : i18n.t('residences.singleAdd')}</Text>
@@ -586,12 +596,20 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                         {!isBulkMode ? (
                             <View>
                                 {newImage ? (
-                                    <TouchableOpacity onPress={pickImage} style={{ marginBottom: 15, alignItems: 'center' }}>
-                                        <Image source={{ uri: newImage }} style={{ width: '100%', height: 150, borderRadius: 12 }} />
+                                    <TouchableOpacity onPress={pickImage} disabled={uploadingImage} style={{ marginBottom: 15, alignItems: 'center' }}>
+                                        <View style={{ width: '100%', height: 150, borderRadius: 12, overflow: 'hidden' }}>
+                                            <Image source={{ uri: newImage }} style={{ width: '100%', height: 150, borderRadius: 12 }} />
+                                            {uploadingImage && (
+                                                <View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' }}>
+                                                    <ActivityIndicator color="#fff" />
+                                                    <Text style={{ color: '#fff', marginTop: 8, fontSize: 12 }}>{i18n.t('common.uploadingPhoto')}</Text>
+                                                </View>
+                                            )}
+                                        </View>
                                         <Text style={{ marginTop: 5, color: Colors.primary }}>{i18n.t('residences.changePhoto')}</Text>
                                     </TouchableOpacity>
                                 ) : (
-                                    <Button icon="camera" mode="outlined" onPress={pickImage} style={{ marginBottom: 15 }}>
+                                    <Button icon="camera" mode="outlined" onPress={pickImage} loading={uploadingImage} disabled={uploadingImage} style={{ marginBottom: 15 }}>
                                         {i18n.t('residences.addOptionalPhoto')}
                                     </Button>
                                 )}
@@ -613,8 +631,16 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                                 />
 
                                 <View style={styles.modalActions}>
-                                    <Button mode="contained" onPress={handleAdd} style={styles.flexBtn}>
-                                        {isEditMode ? i18n.t('common.update') : i18n.t('common.add')}
+                                    <Button
+                                        mode="contained"
+                                        onPress={handleAdd}
+                                        style={styles.flexBtn}
+                                        disabled={profileLoading || uploadingImage}
+                                        loading={profileLoading || uploadingImage}
+                                    >
+                                        {profileLoading
+                                            ? "Chargement profil…"
+                                            : (isEditMode ? i18n.t('common.update') : i18n.t('common.add'))}
                                     </Button>
                                     <Button onPress={() => {
                                         setModalVisible(false);
@@ -645,14 +671,23 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                                 <Text variant="labelSmall" style={{ color: Colors.textSecondary, marginBottom: 15, alignSelf: 'flex-start' }}>
                                     Colonnes : Nom, Adresse, Etages, Appartements, Gestionnaire, Contact, Syndic
                                 </Text>
-                                <Button mode="contained" icon="upload" onPress={handleBulkImport} style={[styles.modalBtn, { width: '100%' }]}>
-                                    {i18n.t('residences.pickExcelFile')}
+                                <ExcelImportBanner message={excelFeedback?.message} type={excelFeedback?.type} />
+                                <Button
+                                    mode="contained"
+                                    icon="upload"
+                                    onPress={handleBulkImport}
+                                    style={[styles.modalBtn, { width: '100%' }]}
+                                    disabled={profileLoading || excelBusy}
+                                    loading={excelBusy}
+                                >
+                                    {profileLoading ? "Chargement profil…" : i18n.t('residences.pickExcelFile')}
                                 </Button>
                                 <Button onPress={() => { setIsBulkMode(false); }} textColor="#666" style={{ marginTop: 8 }}>
                                     {i18n.t('common.cancel')}
                                 </Button>
                             </View>
                         )}
+                        </ScrollView>
                     </Modal>
                 </Portal>
 
@@ -667,9 +702,14 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                         />
                     ) : (
                         <FAB
-                            icon="plus"
+                            icon={profileLoading ? "account-clock-outline" : "plus"}
                             style={styles.fab}
+                            disabled={profileLoading}
                             onPress={() => {
+                                if (profileLoading) {
+                                    setNotification({ visible: true, message: "Chargement profil…", type: 'error' });
+                                    return;
+                                }
                                 if (residences.length === 0) {
                                     setNotification({ visible: true, message: "Vous devez d'abord créer une résidence.", type: 'error' });
                                     return;
@@ -685,7 +725,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
                                 setModalVisible(true);
                             }}
                             color="white"
-                            label={i18n.t('residenceDetail.addBuilding')}
+                            label={profileLoading ? "Chargement profil…" : i18n.t('residenceDetail.addBuilding')}
                         />
                     )
                 }
@@ -709,11 +749,7 @@ export const BuildingsListScreen = ({ route, navigation }: any) => {
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F8F9FA' },
-    headerBG: { position: 'absolute', top: 0, left: 0, right: 0, height: 160 },
-    header: { paddingHorizontal: 25, paddingTop: 10, paddingBottom: 20, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    headerTitle: { fontWeight: 'bold', color: Colors.textPrimary },
-    headerSub: { color: Colors.textSecondary, marginTop: 2 },
-    searchContainer: { padding: 20 },
+    searchContainer: { paddingHorizontal: 16, paddingTop: 12 },
     searchBar: { backgroundColor: 'white', borderRadius: 12, borderWidth: 1, borderColor: '#F0F0F0' },
     cardWrapper: { marginBottom: 16 },
     modernCard: { backgroundColor: 'white', borderRadius: 20, overflow: 'hidden' },
@@ -734,7 +770,16 @@ const styles = StyleSheet.create({
     dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: '#DDD', marginHorizontal: 8 },
     actionButtons: { flexDirection: 'row', marginLeft: 8 },
     fab: { position: 'absolute', margin: 16, right: 0, bottom: 80, backgroundColor: Colors.primary, borderRadius: 24, elevation: 4 },
-    modal: { backgroundColor: 'white', padding: 24, margin: 20, borderRadius: 28, maxWidth: 400, width: '100%', alignSelf: 'center' },
+    modal: {
+        backgroundColor: 'white',
+        padding: 24,
+        marginHorizontal: 16,
+        marginVertical: 20,
+        borderRadius: 28,
+        maxWidth: Platform.OS === 'web' ? 680 : 560,
+        width: '92%',
+        alignSelf: 'center',
+    },
     modalTabs: { flexDirection: 'row', backgroundColor: '#F5F5F5', borderRadius: 12, padding: 4, marginBottom: 20 },
     modalTab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 10 },
     activeTab: { backgroundColor: 'white', elevation: 2 },
@@ -742,10 +787,12 @@ const styles = StyleSheet.create({
     activeTabText: { color: Colors.primary },
     viewToggleContainer: {
         flexDirection: 'row',
-        backgroundColor: 'rgba(255,255,255,0.2)',
+        backgroundColor: 'rgba(255,255,255,0.12)',
         borderRadius: 12,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.2)',
         padding: 2,
-        marginRight: 10,
+        marginRight: 6,
     },
     tableCard: {
         backgroundColor: 'white',

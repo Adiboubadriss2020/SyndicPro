@@ -128,7 +128,7 @@ async function testPDFGeneration() {
                         </div>
 
                         <div class="footer">
-                            <p>Merci pour votre confiance. Pour toute question, contactez votre gestionnaire SyndicPro.</p>
+                            <p>Merci pour votre confiance. Pour toute question, contactez votre gestionnaire Syndikna.</p>
                             <p>Edité numériquement - Aucune signature manuscrite requise.</p>
                         </div>
                     </div>

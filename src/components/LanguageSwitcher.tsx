@@ -1,21 +1,21 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import { Menu, Button } from 'react-native-paper';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Menu } from 'react-native-paper';
 import { Colors } from '../constants/Colors';
-import i18n from '../i18n';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
+import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
 
 interface LanguageSwitcherProps {
     onLanguageChange?: () => void;
 }
 
 export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ onLanguageChange }) => {
+    const { user } = useAuth();
     const { setAppLanguage } = useData();
+    const { language, changeLanguage } = useLanguage();
     const [visible, setVisible] = useState(false);
-    const [locale, setLocale] = useState(i18n.locale);
 
     const languages = [
         { code: 'fr', label: 'Français', flag: '🇫🇷' },
@@ -23,40 +23,14 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ onLanguageCh
         { code: 'en', label: 'English', flag: '🇬🇧' },
     ];
 
-    useEffect(() => {
-        // Load saved language on mount
-        const loadLanguage = async () => {
-            try {
-                const saved = await AsyncStorage.getItem('user-language');
-                if (saved) {
-                    i18n.locale = saved;
-                    setLocale(saved);
-                }
-            } catch (e) {
-                console.error("Failed to load language", e);
-            }
-        };
-        loadLanguage();
-    }, []);
-
-    const changeLanguage = async (code: string) => {
-        // Use context to update global app state
-        setAppLanguage(code);
-
-        // Local state update for immediate feedback (optional if context is fast enough)
-        setLocale(code);
+    const switchLanguage = async (code: string) => {
+        await changeLanguage(code, user?.uid);
+        await setAppLanguage(code);
         setVisible(false);
-        try {
-            await AsyncStorage.setItem('user-language', code);
-        } catch (e) {
-            console.error("Failed to save language", e);
-        }
-
-        // Force update or callback (legacy support)
-        if (onLanguageChange) onLanguageChange();
+        onLanguageChange?.();
     };
 
-    const currentLanguage = languages.find(l => l.code === locale) || languages[0];
+    const currentLanguage = languages.find(l => l.code === language) || languages[0];
 
     return (
         <Menu
@@ -77,17 +51,17 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ onLanguageCh
             {languages.map((lang) => (
                 <Menu.Item
                     key={lang.code}
-                    onPress={() => changeLanguage(lang.code)}
+                    onPress={() => switchLanguage(lang.code)}
                     title={
                         <View style={styles.menuItem}>
                             <Text style={styles.menuFlag}>{lang.flag}</Text>
                             <Text style={[
                                 styles.menuLabel,
-                                locale === lang.code && styles.activeLabel
+                                language === lang.code && styles.activeLabel
                             ]}>
                                 {lang.label}
                             </Text>
-                            {locale === lang.code && (
+                            {language === lang.code && (
                                 <MaterialCommunityIcons name="check" size={16} color={Colors.primary} />
                             )}
                         </View>

@@ -4,9 +4,9 @@ import { Text, Surface } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/Colors';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useNotifications, NotificationItem } from '../../hooks/useNotifications';
 import { useData } from '../../context/DataContext';
+import { ScreenHeader } from '../../components/layout/ScreenHeader';
 
 import i18n from '../../i18n';
 
@@ -41,21 +41,10 @@ export const NotificationHistoryScreen = ({ navigation }: any) => {
 
     return (
         <View style={styles.container}>
-            <LinearGradient
-                colors={Colors.gradients.primary as [string, string, ...string[]]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.headerBG}
-            />
-            <SafeAreaView style={{ flex: 1 }}>
-                <View style={styles.header}>
-                    <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn}>
-                        <MaterialCommunityIcons name="arrow-left" size={22} color="white" />
-                    </TouchableOpacity>
-                    <Text variant="titleLarge" style={styles.headerTitle}>{i18n.t('notifications.activityHistory')}</Text>
-                    <View style={{ width: 40 }} />
-                </View>
-
+            <ScreenHeader
+                title={i18n.t('notifications.activityHistory')}
+                onBack={() => navigation.goBack()}
+            >
                 {/* Grid Filter Bar - 2 per row */}
                 <View style={styles.gridFilterContainer}>
                     <View style={styles.filterRow}>
@@ -89,7 +78,9 @@ export const NotificationHistoryScreen = ({ navigation }: any) => {
                         />
                     </View>
                 </View>
+            </ScreenHeader>
 
+            <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
                 <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
                     {filteredNotifications.length > 0 ? filteredNotifications.map(item => (
                         <TouchableOpacity
@@ -159,10 +150,6 @@ const GridFilterChip = ({ label, icon, isActive, activeColor, onPress }: any) =>
 
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#F8F9FA' },
-    headerBG: { position: 'absolute', top: 0, left: 0, right: 0, height: 160, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 },
-    header: { paddingHorizontal: 16, paddingTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    headerTitle: { color: 'white', fontWeight: 'bold' },
-    backBtn: { padding: 4 },
     scrollContent: { padding: 16, paddingBottom: 60 },
     activityCard: {
         backgroundColor: 'white',
@@ -176,7 +163,8 @@ const styles = StyleSheet.create({
     notiIconBg: { width: 38, height: 38, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
     notiDate: { fontSize: 10, color: Colors.textSecondary, marginTop: 2 },
     amountText: { fontWeight: 'bold', fontSize: 14 },
-    gridFilterContainer: { paddingHorizontal: 16, marginTop: 15, marginBottom: 5 },
+    gridFilterContainer: {
+        paddingTop: 12, marginTop: 4 },
     filterRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
     gridChip: {
         flexDirection: 'row',
@@ -185,7 +173,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 8,
         borderRadius: 10,
-        width: '48.5%', // 2 per row
+        width: '48.5%',
         height: 38
     },
     gridChipText: { fontSize: 12, color: 'white', fontWeight: '600' },

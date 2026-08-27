@@ -15,6 +15,8 @@ import { DataManagementScreen } from "../screens/settings/DataManagementScreen";
 import { ExcelGuideScreen } from "../screens/settings/ExcelGuideScreen";
 import { WhatsAppSettingsScreen } from "../screens/settings/WhatsAppSettingsScreen";
 import { WhatsAppSendTest } from "../screens/settings/WhatsAppSendTest";
+import { SellerAdminScreen } from "../screens/settings/SellerAdminScreen";
+import { DocumentationScreen } from "../screens/settings/DocumentationScreen";
 import { NotificationHistoryScreen } from "../screens/dashboard/NotificationHistoryScreen";
 import { Colors } from "../constants/Colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -30,9 +32,11 @@ import { BuildingPaymentScreen } from "../screens/payments/BuildingPaymentScreen
 
 import { useResponsive } from "../hooks/useResponsive";
 import { Sidebar } from "../components/layout/Sidebar";
+import { AppTabBar } from "../components/layout/AppTabBar";
 import { navigationRef } from "./RootNavigator";
 import { CommonActions } from "@react-navigation/native";
 import { useData } from "../context/DataContext";
+import { paymentManagementParams } from "../utils/paymentNav";
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -72,6 +76,8 @@ const SettingsNavigator = () => {
       <Stack.Screen name="ExcelGuide" component={ExcelGuideScreen} />
       <Stack.Screen name="WhatsAppSettings" component={WhatsAppSettingsScreen} />
       <Stack.Screen name="WhatsAppSendTest" component={WhatsAppSendTest} />
+      <Stack.Screen name="SellerAdmin" component={SellerAdminScreen} />
+      <Stack.Screen name="Documentation" component={DocumentationScreen} />
     </Stack.Navigator>
   );
 };
@@ -117,24 +123,12 @@ export const MainNavigator = () => {
       )}
       <View style={{ flex: 1 }}>
         <Tab.Navigator
+          tabBar={(props) => (isMobile ? <AppTabBar {...props} /> : null)}
           screenOptions={{
             headerShown: false,
             tabBarActiveTintColor: "white",
-            tabBarInactiveTintColor: "rgba(255,255,255,0.7)",
-            tabBarStyle: isMobile ? {
-              borderTopLeftRadius: 25,
-              borderTopRightRadius: 25,
-              height: 70,
-              paddingBottom: 15,
-              position: "absolute",
-              backgroundColor: Colors.primary,
-              borderTopWidth: 0,
-              elevation: 10,
-              shadowColor: Colors.primary,
-              shadowOffset: { width: 0, height: -4 },
-              shadowOpacity: 0.3,
-              shadowRadius: 10,
-            } : { display: 'none' },
+            tabBarInactiveTintColor: "rgba(255,255,255,0.72)",
+            tabBarStyle: isMobile ? undefined : { display: "none" },
           }}
           screenListeners={{
             state: handleStateChange
@@ -189,7 +183,10 @@ export const MainNavigator = () => {
                 navigationRef.dispatch(
                   CommonActions.navigate({
                     name: 'Properties',
-                    params: { screen: 'BuildingPaymentScreen' }
+                    params: {
+                      screen: 'BuildingPaymentScreen',
+                      params: paymentManagementParams(),
+                    }
                   })
                 );
               },

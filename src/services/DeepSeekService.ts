@@ -223,7 +223,7 @@ OUTPUT FORMAT (HTML):
 
     async sendMessage(messages: ChatMessage[], contextData?: any): Promise<ChatResponse> {
         const systemPrompt = `
-You are SyndicBot, an intelligent assistant for the SyndicPro app. 
+You are SyndiknaBot, an intelligent assistant for the Syndikna app. 
 You have access to the app's data and can perform specific actions.
 
 AVAILABLE APP CONTEXT:

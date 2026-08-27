@@ -5,56 +5,67 @@ import i18n from '../i18n';
 
 interface LanguageContextType {
     language: string;
-    changeLanguage: (lang: string) => Promise<void>;
+    changeLanguage: (lang: string, userId?: string) => Promise<void>;
+    setLanguageLocally: (lang: string) => void;
 }
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
-const LANGUAGE_KEY = '@syndicpro_language';
-
 export const LanguageProvider = ({ children }: { children: ReactNode }) => {
+    // Default language is ALWAYS French ('fr')
     const [language, setLanguage] = useState('fr');
 
-    // SYNC i18n instance WITH state during EVERY RENDER
-    // This ensures children see the correct locale immediately upon remount
-    i18n.locale = language;
+    // Ensure i18n default and current locale stay French by default
+    i18n.defaultLocale = 'fr';
+    i18n.locale = language || 'fr';
 
     useEffect(() => {
-        loadLanguage();
+        loadDefaultLanguage();
     }, []);
 
-    const loadLanguage = async () => {
+    const loadDefaultLanguage = async () => {
         try {
-            const savedLanguage = await AsyncStorage.getItem(LANGUAGE_KEY);
+            const savedLanguage = await AsyncStorage.getItem('user-language');
             if (savedLanguage) {
                 setLanguage(savedLanguage);
                 i18n.locale = savedLanguage;
+            } else {
+                setLanguage('fr');
+                i18n.locale = 'fr';
             }
         } catch (error) {
-            console.error('Error loading language:', error);
+            console.error('Error loading default language:', error);
+            setLanguage('fr');
+            i18n.locale = 'fr';
         }
     };
 
-    const changeLanguage = async (lang: string) => {
+    const setLanguageLocally = (lang: string) => {
+        const nextLang = lang || 'fr';
+        i18n.locale = nextLang;
+        setLanguage(nextLang);
+    };
+
+    const changeLanguage = async (lang: string, userId?: string) => {
         try {
-            console.log('--- CHANGE LANGUAGE CALLED ---', lang);
-            // Set locale immediately before state change to be ready for remount
-            i18n.locale = lang;
-            console.log('i18n.locale set to:', i18n.locale);
+            const nextLang = lang || 'fr';
+            i18n.locale = nextLang;
 
-            await AsyncStorage.setItem(LANGUAGE_KEY, lang);
-            console.log('AsyncStorage updated');
+            // Save under user-specific key if userId provided, plus global fallback
+            if (userId) {
+                await AsyncStorage.setItem(`user-language-${userId}`, nextLang);
+            }
+            await AsyncStorage.setItem('user-language', nextLang);
 
-            setLanguage(lang);
-            console.log('State updated to:', lang);
+            setLanguage(nextLang);
         } catch (error) {
             console.error('Error saving language:', error);
         }
     };
 
     return (
-        <LanguageContext.Provider value={{ language, changeLanguage }}>
-            <View key={language} style={{ flex: 1 }}>
+        <LanguageContext.Provider value={{ language, changeLanguage, setLanguageLocally }}>
+            <View style={{ flex: 1 }}>
                 {children}
             </View>
         </LanguageContext.Provider>

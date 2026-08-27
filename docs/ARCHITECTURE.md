@@ -1,9 +1,9 @@
-# SyndicPro - Application Architecture
+# Syndikna - Application Architecture
 
 ## Frontend Structure (React Native + Expo)
 
 ```
-SyndicPro/
+Syndikna/
 ├── .firebase/                    # Firebase configuration files
 ├── .vscode/                      # VSCode settings
 ├── assets/                       # Static assets

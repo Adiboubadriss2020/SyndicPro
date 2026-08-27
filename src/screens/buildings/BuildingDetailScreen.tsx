@@ -1,12 +1,12 @@
 import React, { useState } from "react";
-import { ScrollView, View, StyleSheet, TouchableOpacity, Alert, Platform } from "react-native";
-import { Text, Card, Avatar, Button, Surface, Chip, Portal, Modal, TextInput, IconButton, HelperText, FAB, Switch, Checkbox } from "react-native-paper";
+import { ScrollView, View, StyleSheet, TouchableOpacity, Alert, Platform, Dimensions, ActivityIndicator } from "react-native";
+import { Text, Card, Avatar, Button, Surface, Chip, Portal, Modal, TextInput, IconButton, HelperText, FAB, Switch, Checkbox, Menu } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../../constants/Colors";
-import { useData, isPaymentLate } from "../../context/DataContext";
-import { Apartment, Building, PaymentFrequency } from "../../types";
+import { useData, getUnitFocusStatus } from "../../context/DataContext";
+import { Apartment, Building, PaymentFrequency, PaymentMethod } from "../../types";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
+import { ScreenHeader } from "../../components/layout/ScreenHeader";
 import i18n from "../../i18n";
 import { ExportService } from "../../services/ExportService";
 import { DeleteConfirmationDialog } from "../../components/DeleteConfirmationDialog";
@@ -16,8 +16,14 @@ import { CountUpText } from "../../components/CountUpText";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from "expo-file-system";
-import * as XLSX from "xlsx";
 import { Image } from "react-native";
+import { DEFAULT_PAYMENT_METHOD, PaymentMethodPicker } from "../../components/PaymentMethodPicker";
+import { resolveFormContractDates } from "../../utils/paymentHelper";
+import { uploadImageAsync } from "../../services/cloudinaryUpload";
+import { downloadTemplate, pickAndReadWorkbook, parseApartmentImport, showExcelImportErrors, formatImportErrors } from "../../utils/excelHelper";
+import { ExcelImportBanner } from "../../components/ExcelImportBanner";
+import { ExcelSyndicImportOptions } from "../../components/ExcelSyndicImportOptions";
+import { paymentManagementParams } from "../../utils/paymentNav";
 
 export const BuildingDetailScreen = ({ route, navigation }: any) => {
   const { buildingId } = route.params;
@@ -30,8 +36,10 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
     deleteBuilding,
     addApartment,
     bulkAddApartments,
+    profileLoading,
   } = useData();
   const { isMobile } = useResponsive();
+  const formScrollMaxH = Math.min(Dimensions.get('window').height * 0.72, 640);
 
   const building = buildings.find((b) => b.id === buildingId);
   const buildingApartments = apartments.filter(
@@ -56,13 +64,15 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
   const [editManagerName, setEditManagerName] = useState(building?.managerName || "");
   const [editManagerPhone, setEditManagerPhone] = useState(building?.managerPhone || "");
   const [editImage, setEditImage] = useState<string | null>(building?.image || null);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [syndicAmount, setSyndicAmount] = useState(building?.syndicAmount?.toString() || "");
 
   const [newUnitNum, setNewUnitNum] = useState("");
   const [newTenant, setNewTenant] = useState("");
   const [newTenantContact, setNewTenantContact] = useState("");
-  const [newFloor, setNewFloor] = useState("1");
+  const [newFloor, setNewFloor] = useState("0");
   const [newFrequency, setNewFrequency] = useState<PaymentFrequency>("Monthly");
+  const [newPaymentMethod, setNewPaymentMethod] = useState<PaymentMethod>(DEFAULT_PAYMENT_METHOD);
   const [newSyndicFee, setNewSyndicFee] = useState(building?.syndicAmount?.toString() || "");
   const [addRent, setAddRent] = useState(false);
   const [newRentFee, setNewRentFee] = useState("");
@@ -73,7 +83,11 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
   const [newContractFileName, setNewContractFileName] = useState<string | null>(null);
   const [activeDatePicker, setActiveDatePicker] = useState<"start" | "end" | null>(null);
   const [tempDate, setTempDate] = useState(new Date().toISOString().split("T")[0]);
+  const [floorMenuVisible, setFloorMenuVisible] = useState(false);
   const [isBulkMode, setIsBulkMode] = useState(false);
+  const [excelFeedback, setExcelFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+  const [excelBusy, setExcelBusy] = useState(false);
+  const [excelUseSyndicFromFile, setExcelUseSyndicFromFile] = useState(true);
 
   if (!building) return null;
 
@@ -95,15 +109,33 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
   };
 
   const pickImage = async () => {
+    if (uploadingImage) return;
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
       aspect: [4, 3],
-      quality: 1,
+      quality: 0.8,
     });
 
-    if (!result.canceled) {
-      setEditImage(result.assets[0].uri);
+    if (result.canceled) return;
+
+    const previous = editImage;
+    const localUri = result.assets[0].uri;
+    setEditImage(localUri);
+    setUploadingImage(true);
+    try {
+      const { secure_url } = await uploadImageAsync(localUri);
+      setEditImage(secure_url);
+    } catch (e) {
+      console.error("Building detail image upload failed:", e);
+      setEditImage(previous);
+      setNotification({
+        visible: true,
+        message: i18n.t("errors.uploadFailed"),
+        type: "error",
+      });
+    } finally {
+      setUploadingImage(false);
     }
   };
 
@@ -119,7 +151,7 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
       return;
     }
 
-    const processAdd = () => {
+    const processAdd = async () => {
       // Uniqueness check: unit numbers within this building
       const isDuplicate = buildingApartments.some(a => a.unitNumber.toLowerCase() === newUnitNum.trim().toLowerCase());
       if (isDuplicate) {
@@ -130,30 +162,42 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
       const syndic = parseFloat(newSyndicFee) || 0;
       const rent = addRent ? (parseFloat(newRentFee) || 0) : 0;
       const total = syndic + rent;
+      const contractDates = resolveFormContractDates(
+        newContractStartDate,
+        newContractEndDate,
+        new Date().toISOString()
+      );
 
-      addApartment({
-        id: `apt-${Date.now()}`,
-        buildingId: building.id,
-        unitNumber: newUnitNum,
-        tenantName: newIsVacant ? "" : newTenant,
-        tenantContact: newIsVacant ? "" : newTenantContact,
-        status: (newIsVacant || !newTenant.trim()) ? "Vacant" : "Occupied",
-        floor: parseInt(newFloor) || 1,
-        paymentFrequency: newFrequency,
-        monthlyFee: total,
-        yearlyFee: total * 12,
-        hasSplitFees: addRent,
-        syndicFees: syndic,
-        rentFees: rent,
-        contractStartDate: newContractStartDate,
-        contractEndDate: newContractEndDate,
-        contractFileUri: newContractFileUri || undefined
-      });
+      try {
+        await addApartment({
+          id: `apt-${Date.now()}`,
+          buildingId: building.id,
+          unitNumber: newUnitNum,
+          tenantName: newIsVacant ? "" : newTenant,
+          tenantContact: newIsVacant ? "" : newTenantContact,
+          status: (newIsVacant || !newTenant.trim()) ? "Vacant" : "Occupied",
+          floor: parseInt(newFloor) || 1,
+          paymentFrequency: newFrequency,
+          monthlyFee: total,
+          yearlyFee: total * 12,
+          hasSplitFees: addRent,
+          syndicFees: syndic,
+          rentFees: rent,
+          contractStartDate: contractDates.contractStartDate,
+          contractEndDate: contractDates.contractEndDate,
+          contractFileUri: newContractFileUri || undefined,
+          preferredPaymentMethod: newPaymentMethod,
+        });
+      } catch (e: any) {
+        showSnackbar(e?.message || "Limite appartements atteinte", 'error');
+        return;
+      }
       setNewUnitNum("");
       setNewTenant("");
       setNewTenantContact("");
-      setNewFloor("1");
+      setNewFloor("0");
       setNewFrequency("Monthly");
+      setNewPaymentMethod(DEFAULT_PAYMENT_METHOD);
       setNewSyndicFee(building?.syndicAmount?.toString() || "");
       setAddRent(false);
       setNewRentFee("");
@@ -186,13 +230,14 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
       showSnackbar(i18n.t('errors.fieldRequired', { field: i18n.t('apartments.contact') }), 'error');
       return;
     }
-    if (!newContractStartDate || !newContractEndDate) {
-      showSnackbar(i18n.t('errors.fieldRequired', { field: i18n.t('apartments.contractDates') }), 'error');
-      return;
-    }
 
-    const startDate = new Date(newContractStartDate);
-    const endDate = new Date(newContractEndDate);
+    const contractDates = resolveFormContractDates(
+      newContractStartDate,
+      newContractEndDate,
+      new Date().toISOString()
+    );
+    const startDate = new Date(contractDates.contractStartDate);
+    const endDate = new Date(contractDates.contractEndDate);
     if (startDate > endDate) {
       showSnackbar(i18n.t('errors.invalidContractDates'), 'error');
       return;
@@ -218,108 +263,64 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
   };
 
   const handleBulkImportApts = async () => {
+    if (!building) return;
+    setExcelFeedback(null);
+    setExcelBusy(true);
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv"],
-        copyToCacheDirectory: true,
+      const workbook = await pickAndReadWorkbook();
+      if (!workbook) return;
+
+      const parsedForm = parseFloat(newSyndicFee);
+      const formSyndicAmount = Number.isFinite(parsedForm) && parsedForm >= 0
+        ? parsedForm
+        : (building.syndicAmount || 0);
+
+      const { items, errors, duplicates } = parseApartmentImport(workbook, {
+        buildings,
+        apartments,
+        fallbackBuildingId: building.id,
+        preferredPaymentMethod: DEFAULT_PAYMENT_METHOD,
+        formSyndicAmount,
+        useExcelSyndicAmount: excelUseSyndicFromFile,
       });
 
-      if (result.canceled) return;
-
-      const uri = result.assets[0].uri;
-      let workbook;
-
-      if (Platform.OS === "web") {
-        const response = await fetch(uri);
-        const arrayBuffer = await response.arrayBuffer();
-        workbook = XLSX.read(arrayBuffer, { type: "array" });
-      } else {
-        const b64 = await FileSystem.readAsStringAsync(uri, { encoding: "base64" });
-        workbook = XLSX.read(b64, { type: "base64" });
-      }
-
-      const sheetName = workbook.SheetNames[0];
-      const sheet = workbook.Sheets[sheetName];
-      const data: any[] = XLSX.utils.sheet_to_json(sheet);
-
-      if (data.length === 0) {
-        setNotification({ visible: true, message: i18n.t('errors.fileEmpty'), type: 'error' });
+      if (errors.length > 0) {
+        showExcelImportErrors(errors);
+        setExcelFeedback({ type: 'error', message: formatImportErrors(errors) });
         return;
       }
 
-      const existingCount = buildingApartments.length;
-      const limit = building.totalApartments;
-      const remaining = limit - existingCount;
-
-      if (data.length > remaining) {
-        setNotification({
-          visible: true,
-          message: i18n.t("errors.tooManyApartments", {
-            limit,
-            current: existingCount,
-            importing: data.length
-          }),
-          type: 'error'
-        });
-        return;
-      }
-
-      // Check for duplicate unit numbers within the import batch or existing list
-      const existingUnits = new Set(buildingApartments.map(a => a.unitNumber.toLowerCase()));
-      const newAptsToImport: Apartment[] = [];
-      const duplicates: string[] = [];
-
-      data.forEach((row: any, index: number) => {
-        const unitNum = (row.numero_appartement || row.Unit || row.Number || `${index + 1} `).toString().trim();
-
-        if (existingUnits.has(unitNum.toLowerCase())) {
-          duplicates.push(unitNum);
+      if (items.length > 0) {
+        try {
+          await bulkAddApartments(items);
+        } catch (quotaErr: any) {
+          const msg = quotaErr?.message || "Limite appartements atteinte";
+          setExcelFeedback({ type: 'error', message: msg });
+          setNotification({ visible: true, message: msg, type: 'error' });
           return;
         }
-        existingUnits.add(unitNum.toLowerCase());
-
-        const freqRaw = (row.frequence_paiement || row.Frequency || "Mensuel").toString().toLowerCase();
-        const frequency = freqRaw === 'annuel' ? 'Yearly' : 'Monthly';
-
-        const syndicFees = parseFloat(row.syndic_fees || row.SyndicFees || row.Syndic || "0");
-        const rentFees = parseFloat(row.rent_fees || row.RentFees || row.Rent || "0");
-        const hasSplitFees = syndicFees > 0 && rentFees > 0;
-        const totalAmount = (parseFloat(row.frais || row.Fee || row.Amount || "0") || (syndicFees + rentFees));
-
-        newAptsToImport.push({
-          id: `apt - bulk - ${Date.now()} -${index} `,
-          buildingId: building.id,
-          unitNumber: unitNum,
-          tenantName: row.nom_locataire || row.Tenant || "",
-          tenantContact: (row.contact || row.Phone || "").toString(),
-          status: (row.nom_locataire || row.Tenant ? "Occupied" : "Vacant") as any,
-          floor: parseInt(row.etage || row.Floor || "1"),
-          paymentFrequency: frequency as any,
-          monthlyFee: frequency === 'Monthly' ? totalAmount : totalAmount / 12,
-          yearlyFee: frequency === 'Yearly' ? totalAmount : totalAmount * 12,
-          hasSplitFees: hasSplitFees,
-          syndicFees: syndicFees,
-          rentFees: rentFees,
-          contractStartDate: row.contract_start_date || row.ContractStartDate || new Date().toISOString().split("T")[0],
-          contractEndDate: row.contract_end_date || row.ContractEndDate || "",
-        });
-      });
-
-      if (newAptsToImport.length > 0) {
-        bulkAddApartments(newAptsToImport);
         setAddAptVisible(false);
         setIsBulkMode(false);
-        const msg = i18n.t("apartments.importSuccess", { count: newAptsToImport.length });
+        setExcelFeedback(null);
+        const msg = i18n.t("apartments.importSuccess", { count: items.length });
         const detail = duplicates.length > 0 ? ` (${duplicates.length} ${i18n.t('errors.ignoredDuplicates')})` : "";
         setNotification({ visible: true, message: msg + detail, type: 'success' });
       } else if (duplicates.length > 0) {
-        setNotification({ visible: true, message: i18n.t('errors.allDuplicates', { count: duplicates.length }), type: 'error' });
+        const msg = i18n.t('errors.allDuplicates', { count: duplicates.length });
+        setExcelFeedback({ type: 'error', message: msg });
+        setNotification({ visible: true, message: msg, type: 'error' });
       } else {
-        setNotification({ visible: true, message: i18n.t('errors.noValidApartmentsToImport'), type: 'error' });
+        const msg = i18n.t('errors.excelNoValidRows');
+        setExcelFeedback({ type: 'error', message: msg });
+        setNotification({ visible: true, message: msg, type: 'error' });
       }
     } catch (e: any) {
       console.error("Bulk Import Error:", e);
-      setNotification({ visible: true, message: `${i18n.t('errors.importError')}: ${e.message}`, type: 'error' });
+      const msg = `${i18n.t('errors.importError')}: ${e.message}`;
+      setExcelFeedback({ type: 'error', message: msg });
+      setNotification({ visible: true, message: msg, type: 'error' });
+    } finally {
+      setExcelBusy(false);
     }
   };
 
@@ -391,7 +392,7 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
           const total = apt.hasSplitFees ? (apt.syndicFees + apt.rentFees) : currentPaid.amount;
           invoicesToGenerate.push(makeEntry(total, currentPaid.period, true));
         } else {
-          // No payments yet — generate a placeholder unpaid for the current period
+          // No payments yet - generate a placeholder unpaid for the current period
           const defaultPeriod = apt.paymentFrequency === 'Yearly'
             ? currentYear
             : `${currentMonthFR.charAt(0).toUpperCase() + currentMonthFR.slice(1)} ${currentYear}`;
@@ -458,42 +459,36 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
 
   return (
     <View style={styles.container}>
-      <LinearGradient
-        colors={[Colors.primary, Colors.primary + "dd", Colors.primary + "99"]}
-        style={styles.headerBG}
-        locations={[0, 0.6, 1]}
-      />
-      <SafeAreaView style={{ flex: 1 }}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => navigation.goBack()}
-            style={styles.backBtn}
-          >
-            <MaterialCommunityIcons name="arrow-left" size={24} color="white" />
-          </TouchableOpacity>
-          <Text
-            variant="headlineSmall"
-            style={styles.headerTitle}
-            numberOfLines={1}
-          >
-            {building.name}
-          </Text>
+      <ScreenHeader
+        title={building.name}
+        onBack={() => navigation.goBack()}
+        right={
           <View style={{ flexDirection: "row" }}>
             <IconButton
               icon="pencil-outline"
-              size={24}
+              size={22}
               iconColor="white"
-              onPress={() => setEditModalVisible(true)}
+              onPress={() => {
+                setEditName(building.name);
+                setEditFloors(building.floors.toString());
+                setEditAptCount(building.totalApartments.toString());
+                setEditManagerName(building.managerName || "");
+                setEditManagerPhone(building.managerPhone || "");
+                setEditImage(building.image || null);
+                setSyndicAmount(building.syndicAmount?.toString() || "");
+                setEditModalVisible(true);
+              }}
             />
             <IconButton
               icon="delete-outline"
-              size={24}
+              size={22}
               iconColor="white"
               onPress={() => setDeleteDialogVisible(true)}
             />
           </View>
-        </View>
-
+        }
+      />
+      <SafeAreaView style={{ flex: 1 }} edges={["bottom", "left", "right"]}>
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 100 }}
@@ -502,22 +497,17 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
             <View style={styles.webContainer}>
               {/* Summary Metrics (Widget Style) */}
               <Surface style={[styles.summaryCard, !isMobile && styles.webSummaryCard]} elevation={2}>
-                <View style={[styles.summaryStats, !isMobile && { gap: 20 }]}>
+                <View style={[styles.summaryStats, !isMobile && styles.summaryStatsDesktop]}>
                   <View style={[styles.statWidget, styles.horizontalWidget]}>
                     <View style={[styles.statIconBox, isMobile && styles.mobileStatIconBox]}>
-                      <MaterialCommunityIcons name="office-building" size={isMobile ? 22 : 30} color={Colors.secondary} />
+                      <MaterialCommunityIcons name="office-building" size={isMobile ? 22 : 26} color={Colors.secondary} />
                     </View>
-                    <View style={{ marginLeft: isMobile ? 10 : 15 }}>
+                    <View style={styles.statTextCol}>
                       <Text style={styles.statLabel}>{i18n.t("buildings.units")}</Text>
-                      <View style={{ flexDirection: "row", alignItems: "baseline" }}>
-                        <CountUpText
-                          value={building.actualApartmentsCount || 0}
-                          style={[styles.statValue, { color: Colors.secondary, fontSize: isMobile ? 16 : 24 }]}
-                        />
-                        <Text style={{ color: Colors.textTertiary, fontSize: isMobile ? 12 : 16, marginLeft: 2 }}>
-                          / {building.totalApartments}
-                        </Text>
-                      </View>
+                      <CountUpText
+                        value={building.actualApartmentsCount || 0}
+                        style={[styles.statValue, { color: Colors.secondary, fontSize: isMobile ? 16 : 20 }]}
+                      />
                       {!isMobile && <Text style={styles.statSub}>Total Appartements</Text>}
                     </View>
                   </View>
@@ -527,14 +517,14 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                   {/* Occupancy */}
                   <View style={[styles.statWidget, styles.horizontalWidget]}>
                     <View style={[styles.statIconBox, isMobile && styles.mobileStatIconBox]}>
-                      <MaterialCommunityIcons name="account-group" size={isMobile ? 22 : 30} color={Colors.secondary} />
+                      <MaterialCommunityIcons name="account-group" size={isMobile ? 22 : 26} color={Colors.secondary} />
                     </View>
-                    <View style={{ marginLeft: isMobile ? 10 : 15 }}>
+                    <View style={styles.statTextCol}>
                       <Text style={styles.statLabel}>Occupation</Text>
                       <CountUpText
                         value={occupancyRate}
                         suffix="%"
-                        style={[styles.statValue, { color: Colors.secondary, fontSize: isMobile ? 16 : 24 }]}
+                        style={[styles.statValue, { color: Colors.secondary, fontSize: isMobile ? 16 : 20 }]}
                       />
                       {!isMobile && <Text style={styles.statSub}>{occupiedCount} Occupés</Text>}
                     </View>
@@ -545,15 +535,15 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                   {/* Revenue */}
                   <View style={[styles.statWidget, styles.horizontalWidget]}>
                     <View style={[styles.statIconBox, isMobile && styles.mobileStatIconBox]}>
-                      <MaterialCommunityIcons name="trending-up" size={isMobile ? 22 : 30} color={Colors.success} />
+                      <MaterialCommunityIcons name="trending-up" size={isMobile ? 22 : 26} color={Colors.success} />
                     </View>
-                    <View style={{ marginLeft: isMobile ? 10 : 15 }}>
+                    <View style={styles.statTextCol}>
                       <Text style={styles.statLabel}>{i18n.t('financial.revenue')}</Text>
                       <CountUpText
                         value={(building as any).financials.totalRevenue}
                         prefix="+"
                         suffix=" MAD"
-                        style={[styles.statValue, { color: Colors.success, fontSize: isMobile ? 13 : 24 }]}
+                        style={[styles.statValue, { color: Colors.success, fontSize: isMobile ? 13 : 18 }]}
                       />
                       {!isMobile && <Text style={styles.statSub}>{i18n.t('financial.paid')}</Text>}
                     </View>
@@ -633,9 +623,10 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                   <TouchableOpacity
                     style={styles.paymentManagementButton}
                     onPress={() =>
-                      navigation.navigate("BuildingPaymentScreen", {
+                      navigation.navigate("BuildingPaymentScreen", paymentManagementParams({
                         buildingId: building.id,
-                      })
+                        residenceId: building.residenceId || null,
+                      }))
                     }
                   >
                     <View style={styles.paymentButtonIcon}>
@@ -669,11 +660,28 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
 
                 <View style={[styles.aptGrid, isMobile && styles.mobileAptGrid]}>
                   {buildingApartments.slice(0, 5).map((apt) => {
-                    const isLate = payments.some(p => p.apartmentId === apt.id && isPaymentLate(p));
+                    const focus = getUnitFocusStatus(apt, payments);
+                    const isLate = focus === "late";
+                    const isTooLate = focus === "too_late";
+                    const accentColor = isLate
+                      ? Colors.error
+                      : isTooLate
+                        ? "#111111"
+                        : (apt.status === "Occupied" ? Colors.success : Colors.textSecondary);
+                    const statusLabel = isLate
+                      ? i18n.t("financial.late").toUpperCase()
+                      : isTooLate
+                        ? i18n.t("financial.tooLate").toUpperCase()
+                        : (apt.status === "Occupied" ? "Occupé" : "Vacant");
                     return (
                       <Card
                         key={apt.id}
-                        style={[styles.aptCard, isMobile && styles.mobileAptCard, isLate && styles.lateAptCard]}
+                        style={[
+                          styles.aptCard,
+                          isMobile && styles.mobileAptCard,
+                          isLate && styles.lateAptCard,
+                          isTooLate && styles.tooLateAptCard,
+                        ]}
                         onPress={() =>
                           navigation.navigate("ApartmentDetail", {
                             apartmentId: apt.id,
@@ -682,41 +690,37 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                       >
                         <Card.Content style={[styles.aptContent, isMobile && styles.mobileAptContent]}>
                           <View style={[styles.aptHeader, isMobile && styles.mobileAptHeader]}>
-                            {(() => {
-                              const accentColor = isLate ? Colors.error : (apt.status === "Occupied" ? Colors.success : Colors.textSecondary);
-
-                              return (
-                                <>
-                                  <Text
-                                    variant="titleMedium"
-                                    style={{ fontWeight: "bold", color: accentColor }}
-                                  >
-                                    {apt.unitNumber}
-                                  </Text>
-                                  <Chip
-                                    style={{
-                                      backgroundColor: isLate ? Colors.error : (apt.status === "Occupied" ? Colors.success + "20" : "#EEE"),
-                                      height: 20,
-                                    }}
-                                    textStyle={{
-                                      color: isLate ? "white" : accentColor,
-                                      fontSize: 9,
-                                      fontWeight: "bold",
-                                      lineHeight: 12
-                                    }}
-                                  >
-                                    {isLate ? "RETARD" : (apt.status === "Occupied" ? "Occupé" : "Vacant")}
-                                  </Chip>
-                                </>
-                              );
-                            })()}
+                            <>
+                              <Text
+                                variant="titleMedium"
+                                style={{ fontWeight: "bold", color: accentColor }}
+                              >
+                                {apt.unitNumber}
+                              </Text>
+                              <Chip
+                                style={{
+                                  backgroundColor: (isLate || isTooLate)
+                                    ? accentColor
+                                    : (apt.status === "Occupied" ? Colors.success + "20" : "#EEE"),
+                                  height: 20,
+                                }}
+                                textStyle={{
+                                  color: (isLate || isTooLate) ? "white" : accentColor,
+                                  fontSize: 9,
+                                  fontWeight: "bold",
+                                  lineHeight: 12
+                                }}
+                              >
+                                {statusLabel}
+                              </Chip>
+                            </>
                           </View>
                           <Text
                             variant="bodySmall"
                             numberOfLines={1}
-                            style={{ color: isLate ? Colors.error : Colors.textSecondary, marginTop: 4, textAlign: isMobile ? 'center' : 'left', fontWeight: isLate ? "bold" : "normal" }}
+                            style={{ color: (isLate || isTooLate) ? accentColor : Colors.textSecondary, marginTop: 4, textAlign: isMobile ? 'center' : 'left', fontWeight: (isLate || isTooLate) ? "bold" : "normal" }}
                           >
-                            {isLate ? "⚠️ Voir Détails" : (apt.tenantName || "Vacant")}
+                            {(isLate || isTooLate) ? "⚠️ Voir Détails" : (apt.tenantName || "Vacant")}
                           </Text>
                           {!isMobile && (
                             <Text variant="bodySmall" style={{ color: Colors.textTertiary }}>
@@ -792,18 +796,26 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
           onDismiss={() => setEditModalVisible(false)}
           contentContainerStyle={styles.modal}
         >
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: formScrollMaxH }} keyboardShouldPersistTaps="handled">
             <Text variant="titleLarge" style={styles.modalMainTitle}>
               {i18n.t("buildings.editBuilding")}
             </Text>
 
             {editImage ? (
-              <TouchableOpacity onPress={pickImage} style={{ marginBottom: 15, alignItems: 'center' }}>
-                <Image source={{ uri: editImage }} style={{ width: '100%', height: 150, borderRadius: 12 }} />
+              <TouchableOpacity onPress={pickImage} disabled={uploadingImage} style={{ marginBottom: 15, alignItems: 'center' }}>
+                <View style={{ width: '100%', height: 150, borderRadius: 12, overflow: 'hidden' }}>
+                  <Image key={editImage} source={{ uri: editImage }} style={{ width: '100%', height: 150, borderRadius: 12 }} />
+                  {uploadingImage && (
+                    <View style={{ ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)', alignItems: 'center', justifyContent: 'center' }}>
+                      <ActivityIndicator color="#fff" />
+                      <Text style={{ color: '#fff', marginTop: 8, fontSize: 12 }}>{i18n.t('common.uploadingPhoto')}</Text>
+                    </View>
+                  )}
+                </View>
                 <Text style={{ marginTop: 5, color: Colors.primary }}>{i18n.t('residences.changePhoto')}</Text>
               </TouchableOpacity>
             ) : (
-              <Button icon="camera" mode="outlined" onPress={pickImage} style={{ marginBottom: 15 }}>
+              <Button icon="camera" mode="outlined" onPress={pickImage} loading={uploadingImage} disabled={uploadingImage} style={{ marginBottom: 15 }}>
                 {i18n.t('residences.addOptionalPhoto')}
               </Button>
             )}
@@ -870,6 +882,8 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
               mode="contained"
               onPress={handleUpdate}
               style={styles.modalBtn}
+              disabled={uploadingImage}
+              loading={uploadingImage}
             >
               {i18n.t("common.update")}
             </Button>
@@ -911,8 +925,8 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
           </Text>
 
           {!isBulkMode ? (
-            <View>
-              <View style={{ flexDirection: "row", gap: 10, marginBottom: 8 }}>
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: formScrollMaxH }} keyboardShouldPersistTaps="handled">
+              <View style={{ flexDirection: "row", gap: 10, marginBottom: 6 }}>
                 <TextInput
                   label={i18n.t("buildings.unitNumberLabel")}
                   value={newUnitNum}
@@ -922,41 +936,63 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                   keyboardType="numeric"
                   dense
                 />
-                <TextInput
-                  label={i18n.t("buildings.floor")}
-                  value={newFloor}
-                  onChangeText={setNewFloor}
-                  style={{ flex: 1 }}
-                  mode="outlined"
-                  keyboardType="numeric"
-                  dense
-                />
+                <View style={{ flex: 1 }}>
+                  <Menu
+                    visible={floorMenuVisible}
+                    onDismiss={() => setFloorMenuVisible(false)}
+                    anchor={
+                      <TouchableOpacity onPress={() => setFloorMenuVisible(true)}>
+                        <TextInput
+                          label={i18n.t("buildings.floor")}
+                          value={newFloor === '0' ? 'RDC' : `Étage ${newFloor}`}
+                          style={{ flex: 1 }}
+                          mode="outlined"
+                          editable={false}
+                          pointerEvents="none"
+                          dense
+                          right={<TextInput.Icon icon="chevron-down" />}
+                        />
+                      </TouchableOpacity>
+                    }
+                  >
+                    {Array.from({ length: (building.floors || 0) + 1 }, (_, i) => (
+                      <Menu.Item
+                        key={i}
+                        onPress={() => {
+                          setNewFloor(i.toString());
+                          setFloorMenuVisible(false);
+                        }}
+                        title={i === 0 ? 'RDC' : `Étage ${i}`}
+                      />
+                    ))}
+                  </Menu>
+                </View>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8, justifyContent: 'space-between' }}>
                 <Text variant="bodyMedium">{i18n.t('apartments.markAsVacant')}</Text>
                 <Switch value={newIsVacant} onValueChange={setNewIsVacant} color={Colors.primary} style={{ transform: [{ scale: 0.8 }] }} />
               </View>
-              <TextInput
-                label={i18n.t("buildings.tenantNameLabel")}
-                value={newTenant}
-                onChangeText={setNewTenant}
-                style={[styles.input, { marginBottom: 8 }, newIsVacant && { opacity: 0.5 }]}
-                mode="outlined"
-                disabled={newIsVacant}
-                dense
-              />
-              <TextInput
-                label={i18n.t("apartments.contact")}
-                value={newTenantContact}
-                onChangeText={setNewTenantContact}
-                style={[styles.input, { marginBottom: 8 }, newIsVacant && { opacity: 0.5 }]}
-                mode="outlined"
-                keyboardType="phone-pad"
-                placeholder="ex: +212 6 12 34 56 78"
-                left={<TextInput.Icon icon="phone" />}
-                disabled={newIsVacant}
-                dense
-              />
+              <View style={{ flexDirection: "row", gap: 10, marginBottom: 6 }}>
+                <TextInput
+                  label={i18n.t("buildings.tenantNameLabel")}
+                  value={newTenant}
+                  onChangeText={setNewTenant}
+                  style={[styles.input, { flex: 1, marginBottom: 0 }, newIsVacant && { opacity: 0.5 }]}
+                  mode="outlined"
+                  disabled={newIsVacant}
+                  dense
+                />
+                <TextInput
+                  label={i18n.t("apartments.contact")}
+                  value={newTenantContact}
+                  onChangeText={setNewTenantContact}
+                  style={[styles.input, { flex: 1, marginBottom: 0 }, newIsVacant && { opacity: 0.5 }]}
+                  mode="outlined"
+                  keyboardType="phone-pad"
+                  disabled={newIsVacant}
+                  dense
+                />
+              </View>
 
               <TextInput
                 label={i18n.t('splitFees.syndicFees')}
@@ -1013,126 +1049,106 @@ export const BuildingDetailScreen = ({ route, navigation }: any) => {
                 </View>
               )}
 
-              <View style={[styles.frequencyContainer, { marginBottom: 8, marginTop: 0 }]}>
-                <Text variant="labelSmall" style={styles.frequencyLabel}>
-                  {i18n.t("apartments.paymentFrequency")}
-                </Text>
-                <Surface style={{ flexDirection: "row", padding: 4, borderRadius: 8, backgroundColor: "#f0f0f0" }}>
-                  <TouchableOpacity
-                    onPress={() => setNewFrequency("Monthly")}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 8,
-                      alignItems: "center",
-                      borderRadius: 6,
-                      backgroundColor: newFrequency === "Monthly" ? Colors.primary : "transparent",
-                    }}
-                  >
-                    <Text style={{ color: newFrequency === "Monthly" ? "white" : "#666", fontWeight: "bold" }}>
-                      {i18n.t("apartments.monthlyPayment")}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setNewFrequency("Yearly")}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 8,
-                      alignItems: "center",
-                      borderRadius: 6,
-                      backgroundColor: newFrequency === "Yearly" ? Colors.primary : "transparent",
-                    }}
-                  >
-                    <Text style={{ color: newFrequency === "Yearly" ? "white" : "#666", fontWeight: "bold" }}>
-                      {i18n.t("apartments.yearlyPayment")}
-                    </Text>
-                  </TouchableOpacity>
-                </Surface>
+              <View style={{ flexDirection: "row", gap: 12, marginBottom: 6, alignItems: "flex-start" }}>
+                <View style={{ flex: 1, minWidth: 140 }}>
+                  <Text variant="labelSmall" style={{ color: "#666", marginBottom: 4, fontSize: 11, fontWeight: "600" }}>
+                    {i18n.t("apartments.paymentFrequency")}
+                  </Text>
+                  <Surface style={{ flexDirection: "row", padding: 3, borderRadius: 8, backgroundColor: "#f0f0f0" }}>
+                    <TouchableOpacity
+                      onPress={() => setNewFrequency("Monthly")}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 6,
+                        alignItems: "center",
+                        borderRadius: 6,
+                        backgroundColor: newFrequency === "Monthly" ? Colors.primary : "transparent",
+                      }}
+                    >
+                      <Text style={{ color: newFrequency === "Monthly" ? "white" : "#666", fontWeight: "bold", fontSize: 11 }}>
+                        {i18n.t("financial.monthly")}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setNewFrequency("Yearly")}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 6,
+                        alignItems: "center",
+                        borderRadius: 6,
+                        backgroundColor: newFrequency === "Yearly" ? Colors.primary : "transparent",
+                      }}
+                    >
+                      <Text style={{ color: newFrequency === "Yearly" ? "white" : "#666", fontWeight: "bold", fontSize: 11 }}>
+                        {i18n.t("financial.yearly")}
+                      </Text>
+                    </TouchableOpacity>
+                  </Surface>
+                </View>
+                <View style={{ flex: 1.4, minWidth: 160 }}>
+                  <PaymentMethodPicker
+                    value={newPaymentMethod}
+                    onChange={setNewPaymentMethod}
+                    compact
+                  />
+                </View>
               </View>
 
-              {/* Contract Section */}
-              <View style={{ marginTop: 10, padding: 15, backgroundColor: '#f8f9fa', borderRadius: 12, borderStyle: 'dashed', borderWidth: 1, borderColor: '#ddd', marginBottom: 15 }}>
-                <Text variant="titleSmall" style={{ fontWeight: 'bold', marginBottom: 10, color: Colors.primary }}>{i18n.t('apartments.contractDates')} *</Text>
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                  <TouchableOpacity
-                    style={{ flex: 1 }}
-                    onPress={() => {
-                      setTempDate(newContractStartDate || new Date().toISOString().split("T")[0]);
-                      setActiveDatePicker("start");
-                    }}
-                  >
-                    <TextInput
-                      label={i18n.t('apartments.contractStart')}
-                      value={newContractStartDate}
-                      mode="outlined"
-                      editable={false}
-                      pointerEvents="none"
-                      dense
-                      right={<TextInput.Icon icon="calendar" />}
-                    />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={{ flex: 1 }}
-                    onPress={() => {
-                      setTempDate(newContractEndDate || new Date().toISOString().split("T")[0]);
-                      setActiveDatePicker("end");
-                    }}
-                  >
-                    <TextInput
-                      label={i18n.t('apartments.contractEnd')}
-                      value={newContractEndDate}
-                      mode="outlined"
-                      editable={false}
-                      pointerEvents="none"
-                      dense
-                      right={<TextInput.Icon icon="calendar" />}
-                    />
-                  </TouchableOpacity>
-                </View>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginBottom: 6 }}>
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => { setTempDate(newContractStartDate || new Date().toISOString().split("T")[0]); setActiveDatePicker("start"); }}>
+                  <TextInput label={i18n.t('apartments.contractStart') + ' *'} value={newContractStartDate} mode="outlined" editable={false} pointerEvents="none" dense right={<TextInput.Icon icon="calendar" />} />
+                </TouchableOpacity>
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => { setTempDate(newContractEndDate || new Date().toISOString().split("T")[0]); setActiveDatePicker("end"); }}>
+                  <TextInput label={i18n.t('apartments.contractEnd')} value={newContractEndDate} mode="outlined" editable={false} pointerEvents="none" dense right={<TextInput.Icon icon="calendar" />} />
+                </TouchableOpacity>
                 <TouchableOpacity
-                  style={{
-                    marginTop: 15,
-                    padding: 12,
-                    borderWidth: 1,
-                    borderColor: Colors.primary,
-                    borderRadius: 8,
-                    borderStyle: 'dashed',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: newContractFileUri ? Colors.primary + '10' : 'transparent'
-                  }}
+                  style={{ width: 44, height: 44, borderRadius: 8, borderWidth: 1, borderColor: Colors.primary, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', marginBottom: 2, backgroundColor: newContractFileUri ? Colors.primary + '10' : 'transparent' }}
                   onPress={handleFileUpload}
                 >
-                  <MaterialCommunityIcons name={newContractFileUri ? "file-check" : "file-document-edit-outline"} size={20} color={Colors.primary} />
-                  <Text style={{ marginLeft: 8, color: Colors.primary, fontWeight: 'bold', fontSize: 13 }}>
-                    {newContractFileName || i18n.t('apartments.uploadContract')}
-                  </Text>
+                  <MaterialCommunityIcons name={newContractFileUri ? "file-check" : "file-upload-outline"} size={18} color={Colors.primary} />
                 </TouchableOpacity>
-                {newContractFileUri && (
-                  <TouchableOpacity onPress={() => { setNewContractFileUri(null); setNewContractFileName(null); }} style={{ alignSelf: 'center', marginTop: 5 }}>
-                    <Text style={{ color: Colors.error, fontSize: 11 }}>{i18n.t('common.delete')}</Text>
-                  </TouchableOpacity>
-                )}
               </View>
+              <Text variant="labelSmall" style={{ color: Colors.textSecondary, marginBottom: 8, marginLeft: 4 }}>
+                {i18n.t('apartments.contractEndHint')}
+              </Text>
               <Button
                 mode="contained"
                 onPress={handleAddApt}
                 style={styles.modalBtn}
+                disabled={profileLoading}
+                loading={profileLoading}
               >
-                {i18n.t("buildings.createUnit")}
+                {profileLoading ? "Chargement profil…" : i18n.t("buildings.createUnit")}
               </Button>
-            </View>
+            </ScrollView>
           ) : (
+            <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: formScrollMaxH }} keyboardShouldPersistTaps="handled">
             <View style={{ alignItems: "center", paddingVertical: 20 }}>
               <MaterialCommunityIcons name="file-excel" size={60} color={Colors.success} style={{ marginBottom: 15 }} />
               <Text style={{ textAlign: "center", color: "#666", marginBottom: 20 }}>
                 {i18n.t("residences.uploadExcelMessage")} {'\n'}
                 <Text style={{ fontWeight: "bold" }}>{i18n.t("apartments.excelColumns")}</Text>
               </Text>
-              <Button mode="contained" icon="upload" onPress={handleBulkImportApts} style={[styles.modalBtn, { width: "100%" }]}>
+              <Button
+                mode="outlined"
+                icon="download"
+                onPress={() => downloadTemplate('apartments')}
+                style={[styles.modalBtn, { width: "100%", marginBottom: 8 }]}
+              >
+                {i18n.t("residences.downloadTemplate")}
+              </Button>
+              <ExcelSyndicImportOptions
+                syndicAmount={newSyndicFee}
+                onChangeSyndicAmount={setNewSyndicFee}
+                useExcelPrice={excelUseSyndicFromFile}
+                onToggleUseExcel={() => setExcelUseSyndicFromFile((v) => !v)}
+              />
+              <ExcelImportBanner message={excelFeedback?.message} type={excelFeedback?.type} />
+              <Button mode="contained" icon="upload" onPress={handleBulkImportApts} style={[styles.modalBtn, { width: "100%" }]} loading={excelBusy} disabled={excelBusy}>
                 {i18n.t("residences.pickExcelFile")}
               </Button>
             </View>
+            </ScrollView>
           )}
           <Button
             onPress={() => {
@@ -1380,38 +1396,46 @@ const infoRowStyles = StyleSheet.create({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#F8F9FA" },
-  headerBG: { position: 'absolute', top: 0, left: 0, right: 0, height: 160, borderBottomLeftRadius: 30, borderBottomRightRadius: 30 },
-  header: { paddingHorizontal: 25, paddingTop: 10, paddingBottom: 25, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  headerTitle: { color: "white", fontWeight: "bold", flex: 1, textAlign: "center" },
-  backBtn: { padding: 8 },
-  content: { paddingHorizontal: 20, paddingVertical: 10, alignItems: 'center' },
+  content: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10, alignItems: 'center' },
   webContainer: { width: '100%', maxWidth: 800 },
   summaryCard: {
     backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 24,
-    padding: 15,
-    marginBottom: 20,
+    borderRadius: 20,
+    padding: 12,
+    marginBottom: 16,
     width: '100%',
   },
-  webSummaryCard: { padding: 25 },
+  webSummaryCard: { padding: 14 },
   summaryStats: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     alignItems: 'center',
     width: '100%',
+    gap: 12,
+  },
+  summaryStatsDesktop: {
+    gap: 16,
   },
   statWidget: {
-    flex: 1,
-    paddingVertical: 5,
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    paddingVertical: 2,
+    minWidth: 0,
   },
   horizontalWidget: {
     flexDirection: 'row',
     alignItems: 'center',
   },
+  statTextCol: {
+    marginLeft: 8,
+    minWidth: 0,
+    flexShrink: 1,
+  },
   statIconBox: {
-    width: 54,
-    height: 54,
-    borderRadius: 15,
+    width: 42,
+    height: 42,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: 'white',
@@ -1422,15 +1446,15 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   mobileStatIconBox: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     borderRadius: 10,
   },
-  statLabel: { color: Colors.textSecondary, fontSize: 11, fontWeight: '600', marginBottom: 2 },
-  statValue: { fontWeight: 'bold' },
-  statSub: { fontSize: 10, color: Colors.textTertiary, marginTop: 2 },
-  dividerVertical: { width: 1, height: 40, backgroundColor: '#EEE' },
-  webDividerVertical: { width: 1, height: 60, backgroundColor: '#F0F0F0' },
+  statLabel: { color: Colors.textSecondary, fontSize: 10, fontWeight: '600', marginBottom: 1 },
+  statValue: { fontWeight: 'bold', flexShrink: 1 },
+  statSub: { fontSize: 10, color: Colors.textTertiary, marginTop: 1 },
+  dividerVertical: { width: 1, height: 36, backgroundColor: '#EEE', marginHorizontal: 4 },
+  webDividerVertical: { width: 1, height: 44, backgroundColor: '#F0F0F0', marginHorizontal: 8 },
   section: { marginBottom: 25, width: '100%' },
   sectionHeader: {
     flexDirection: "row",
@@ -1464,6 +1488,7 @@ const styles = StyleSheet.create({
   },
   mobileAptCard: { width: '47.5%' },
   lateAptCard: { backgroundColor: "#FFF5F5", borderWidth: 2, borderColor: Colors.error },
+  tooLateAptCard: { backgroundColor: "#F5F5F5", borderWidth: 2, borderColor: "#111111" },
   aptContent: { padding: 15 },
   mobileAptContent: { padding: 10, alignItems: 'center' },
   aptHeader: {
@@ -1508,12 +1533,31 @@ const styles = StyleSheet.create({
     color: "#777",
     marginTop: 2,
   },
-  modal: { backgroundColor: "white", padding: 24, margin: 20, borderRadius: 28, maxWidth: 400, width: '100%', alignSelf: 'center' },
-  modalMainTitle: { fontWeight: "bold", marginBottom: 20, color: "#1A1A1A" },
-  input: { marginBottom: 12, backgroundColor: "white" },
-  modalBtn: { borderRadius: 12, paddingVertical: 6, marginTop: 10 },
-  modalTabs: { flexDirection: 'row', backgroundColor: '#F5F5F5', borderRadius: 12, padding: 4, marginBottom: 20 },
-  modalTab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 10 },
+  modal: {
+    backgroundColor: "white",
+    padding: 20,
+    marginHorizontal: 16,
+    marginVertical: 16,
+    borderRadius: 16,
+    maxWidth: Platform.OS === "web" ? 680 : 560,
+    width: "92%",
+    alignSelf: "center",
+  },
+  modalMainTitle: { fontWeight: "bold", marginBottom: 10, color: "#1A1A1A", fontSize: 18 },
+  input: { marginBottom: 6, backgroundColor: "white" },
+  modalBtn: { borderRadius: 12, paddingVertical: 4, marginTop: 6 },
+  modalTabs: { flexDirection: 'row', backgroundColor: '#F5F5F5', borderRadius: 10, padding: 3, marginBottom: 10 },
+  modalTab: { flex: 1, paddingVertical: 6, alignItems: 'center', borderRadius: 8 },
+    contractBox: {
+    marginTop: 8,
+    padding: 10,
+    backgroundColor: "#f8f9fa",
+    borderRadius: 10,
+    borderStyle: "dashed",
+    borderWidth: 1,
+    borderColor: "#ddd",
+    marginBottom: 8,
+  },
   activeTab: { backgroundColor: 'white', elevation: 2 },
   tabText: { color: '#666', fontWeight: 'bold' },
   activeTabText: { color: Colors.primary },
