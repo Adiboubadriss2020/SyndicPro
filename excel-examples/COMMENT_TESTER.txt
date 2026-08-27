@@ -1,0 +1,20 @@
+Comment tester
+
+1) Fichiers OK (doivent s’importer)
+   - Résidences : 01 FR, 02 EN, 03 darija  →  écran Résidences → Ajouter → Import Excel
+   - Immeubles : 04 FR, 05 EN, 06 darija  →  ouvrir UNE résidence, puis Import Excel
+     (la résidence doit autoriser au moins 2 immeubles)
+   - Appartements : 07 FR, 08 EN, 09 darija
+     Le nom de l’immeuble dans Excel DOIT exister déjà, identique :
+       FR  → Immeuble A Test
+       EN  → Building A Test
+       darija → عمارة ألف تيست
+     Cet immeuble doit avoir 5 étages (comme dans 04/05/06).
+
+2) Fichiers ERREURS (doivent afficher une alerte, rien n’est ajouté)
+   - 10_appartements_ERREURS.xlsx
+   - 11_residences_ERREURS.xlsx
+   - 12_immeubles_ERREURS.xlsx
+
+Ordre recommandé : résidence → immeubles → appartements.
+Les lignes vides sont ignorées (fichiers 01 et 04 et 07 en ont une).
